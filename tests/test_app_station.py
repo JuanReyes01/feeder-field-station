@@ -791,3 +791,62 @@ def test_a_test_fire_in_progress_is_not_rearmed_after_a_pause(tmp_path: Path) ->
     registry.heartbeat(1, TrapState.IDLE, at=at, targets_version=1)
     assert finish_test_fires(store, registry, StationClock(), at) == []
     assert registry.trap(1).rearm_after_test_fire is False
+
+
+def test_a_trap_is_called_by_the_cicgs_number_and_keeps_its_code(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    for node_id in (0x9AB4, 0x363C, 0x5E28):
+        _heartbeat(client, node_id)
+    assert client.patch(f"/api/traps/{0x363C}/profile", json={"number": 2}).status_code == 200
+    client.patch(f"/api/traps/{0x9AB4}/profile", json={"number": 1, "name": "Jardín"})
+    traps = client.get("/api/overview").json()["traps"]
+    # Numbered traps first, by number; then the ones still without a number.
+    assert [(t["name"], t["code"], t["number"]) for t in traps] == [
+        ("Trampa 1 · Jardín", "9AB4", 1),
+        ("Trampa 2", "363C", 2),
+        ("Trampa 5E28", "5E28", None),
+    ]
+
+
+def test_a_number_already_taken_is_refused_naming_the_trap_that_has_it(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    _heartbeat(client, 1)
+    _heartbeat(client, 2)
+    assert client.patch("/api/traps/1/profile", json={"number": 3}).status_code == 200
+    response = client.patch("/api/traps/2/profile", json={"number": 3})
+    assert response.status_code == 409
+    assert "0001" in response.json()["detail"]
+    assert client.patch("/api/traps/1/profile", json={"number": None}).status_code == 200
+    assert client.patch("/api/traps/2/profile", json={"number": 3}).status_code == 200
+    names = {t["node_id"]: t["name"] for t in client.get("/api/overview").json()["traps"]}
+    assert names == {1: "Trampa 0001", 2: "Trampa 3"}
+
+
+def test_a_trap_number_is_a_whole_number_from_1(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    for bad in (0, -1, 1000, 2.5, "tres"):
+        assert client.patch("/api/traps/1/profile", json={"number": bad}).status_code == 422
+
+
+def test_exports_carry_the_trap_number_next_to_its_code(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _import(client)
+    _read(store, TAG_A, 1793897307, seq=1)
+    client.patch("/api/traps/1/profile", json={"number": 4})
+    for url in ("/api/export/reads.csv", "/api/export/visits.csv"):
+        text = client.get(url).content.decode("utf-8-sig")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        assert {(r["trampa"], r["numero_trampa"]) for r in rows} == {("0001", "4")}
+
+
+def test_the_interest_limit_names_the_trap_by_its_number(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    _heartbeat(client, 1)
+    client.patch("/api/traps/1/profile", json={"number": 6})
+    limit = client.get("/api/specimens").json()["of_interest_limit"]
+    pits = [f"{0x03843D00000000 + i:014X}" for i in range(limit + 1)]
+    response = client.post(
+        "/api/specimens/interest/change", json={"action": "add", "entries": pits}
+    )
+    assert response.status_code == 422
+    assert "la Trampa 6" in response.json()["detail"]

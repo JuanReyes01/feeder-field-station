@@ -11,12 +11,16 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import itertools
 import json
 import logging
+import random
 import re
+import sqlite3
 import statistics
 import sys
 import threading
+import time
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
@@ -25,7 +29,7 @@ from typing import Any, Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from feeder_station import __version__
 from feeder_station.adapters.clock import Clock, StationClock
@@ -42,7 +46,7 @@ from feeder_station.adapters.store import CaptureRecord, CaptureRow, SpecimenRow
 from feeder_station.adapters.updates import UpdateChecker
 from feeder_station.adapters.workers import FrameGateway, WorkerStatus, start_workers
 from feeder_station.config import StationConfig
-from feeder_station.domain import event_log, pacing, payloads
+from feeder_station.domain import event_log, frames, pacing, payloads
 from feeder_station.domain.commands import CommandKind
 from feeder_station.domain.events import (
     OPERATOR_ARM,
@@ -169,6 +173,99 @@ class TrapProfileRequest(BaseModel):
     name: str | None = None
     has_latch: bool | None = None
     setup_done: bool | None = None
+    # The CICG's number for the trap; null takes it away.
+    number: int | None = Field(default=None, ge=1, le=999)
+
+
+class CalibrationRequest(BaseModel):
+    """One step of calibrating a trap's latch from the station."""
+
+    action: Literal["report", "start", "move", "save", "end"]
+    angle: int | None = Field(default=None, ge=0, le=180)
+    released: int | None = Field(default=None, ge=0, le=180)
+    armed: int | None = Field(default=None, ge=0, le=180)
+
+
+_CALIBRATE_ACTIONS: dict[str, int] = {
+    "report": payloads.CALIBRATE_REPORT,
+    "start": payloads.CALIBRATE_START,
+    "move": payloads.CALIBRATE_MOVE,
+    "save": payloads.CALIBRATE_SAVE,
+    "end": payloads.CALIBRATE_END,
+}
+# Every CALIBRATE is safe to resend (a MOVE is an absolute angle), so a lost
+# frame or a lost answer costs one more try, not a stuck page.
+_CALIBRATE_ATTEMPTS = 3
+_CALIBRATE_WAIT_S = 1.5
+_CALIBRATE_POLL_S = 0.05
+
+
+def _calibration_view(store: Store, node_id: int) -> dict[str, Any]:
+    """What the trap last said about its calibration, and what the station
+    remembers: the last angles the trap ever reported, offered again when the
+    trap no longer has them (``remembered``)."""
+    latest, with_angles, saved = store.calibration_reports(node_id)
+    if latest is None:
+        return {
+            "supported": False,
+            "calibrating": False,
+            "angle": None,
+            "released": None,
+            "armed": None,
+            "reported_epoch": None,
+            "saved_epoch": None,
+            "remembered": None,
+        }
+    fields = latest.fields
+    remembered = (
+        None
+        if with_angles is None
+        else {
+            "released": with_angles.fields.get("released"),
+            "armed": with_angles.fields.get("armed"),
+            "epoch": with_angles.received_epoch,
+        }
+    )
+    return {
+        "supported": True,
+        "calibrating": bool(fields.get("calibrating")),
+        "angle": fields.get("angle"),
+        "released": fields.get("released"),
+        "armed": fields.get("armed"),
+        "reported_epoch": latest.received_epoch,
+        "saved_epoch": None if saved is None else saved.received_epoch,
+        "remembered": remembered,
+    }
+
+
+# A trap reports its link every 30 s (LINK_REPORT): older than this, the
+# path it reported may no longer be the one it uses.
+_LINK_FRESH_S = 90
+
+
+def _link_view(store: Store, node_id: int, now_epoch: float) -> dict[str, Any] | None:
+    """How this trap reaches the gateway, from its own last LINK_REPORT:
+    directly or through a relay trap, with the signal it hears, and which
+    traps it relays for. ``None`` from a trap that never sent one (firmware
+    older than 2026-12-05)."""
+    event = store.latest(node_id, payloads.LINK_REPORT)
+    if event is None:
+        return None
+    fields = event.fields
+    parent = fields.get("parent")
+    children = fields.get("children")
+    return {
+        "via_relay": bool(fields.get("via_relay")),
+        "parent": parent if fields.get("via_relay") and isinstance(parent, int) else None,
+        "rssi": fields.get("parent_rssi"),
+        "children": [
+            {"node_id": child[0], "rssi": child[1], "frames": child[2]}
+            for child in (children if isinstance(children, list) else [])
+            if isinstance(child, list) and len(child) == 3
+        ],
+        "epoch": event.received_epoch,
+        "fresh": now_epoch - event.received_epoch <= _LINK_FRESH_S,
+    }
 
 
 class GatewayPortRequest(BaseModel):
@@ -435,12 +532,18 @@ def _changed_interest(
     return InterestRequest(node_ids=sorted(node_ids - {node_id}))
 
 
-def _trap_names(node_id: int, place: str | None) -> dict[str, Any]:
-    code = trap_code(node_id)
+def trap_label(node_id: int, number: int | None = None) -> str:
+    """A trap's name: by the CICG's number once the operator gave it one
+    ("Trampa 3"), by its code until then ("Trampa 9AB4")."""
+    return f"Trampa {number}" if number is not None else f"Trampa {trap_code(node_id)}"
+
+
+def _trap_names(node_id: int, place: str | None, number: int | None = None) -> dict[str, Any]:
     return {
-        "code": code,
+        "code": trap_code(node_id),
+        "number": number,
         "place": place,
-        "name": f"Trampa {code}" + (f" · {place}" if place else ""),
+        "name": trap_label(node_id, number) + (f" · {place}" if place else ""),
     }
 
 
@@ -1457,6 +1560,7 @@ def create_app(
         named = known_traps | {n for c in changes.values() for n in c.node_ids}
         # None stands for a trap that connects later.
         traps: list[int | None] = [*sorted(named), None]
+        numbers = {n: p.number for n, p in store.trap_profiles().items()}
         for node_id in traps:
             count = 0
             for row in rows:
@@ -1467,7 +1571,11 @@ def create_app(
                     count += row.of_interest or node_id in row.trap_ids
             count += sum(1 for change in new if change.all_traps or node_id in change.node_ids)
             if count > _MAX_TARGET_TAGS:
-                which = "una trampa nueva" if node_id is None else f"la Trampa {trap_code(node_id)}"
+                which = (
+                    "una trampa nueva"
+                    if node_id is None
+                    else "la " + trap_label(node_id, numbers.get(node_id))
+                )
                 raise HTTPException(
                     status_code=422,
                     detail=(
@@ -1508,7 +1616,11 @@ def create_app(
             clock_epoch = heartbeat.fields.get("clock_epoch") if heartbeat else None
             wanted = store.wanted_tags_for(node_id)
             trap.update(
-                **_trap_names(node_id, profile.name if profile else None),
+                **_trap_names(
+                    node_id,
+                    profile.name if profile else None,
+                    profile.number if profile else None,
+                ),
                 has_latch=profile.has_latch if profile else None,
                 setup_done=profile.setup_done if profile else False,
                 clock_epoch=clock_epoch,
@@ -1519,6 +1631,8 @@ def create_app(
                     else None
                 ),
                 visits_today=visits_by_node.get(node_id, 0),
+                calibration=_calibration_view(store, node_id),
+                link=_link_view(store, node_id, now().timestamp()),
                 wanted=[
                     {
                         "tag": tag.hex().upper(),
@@ -1540,6 +1654,8 @@ def create_app(
                     ]
                 ),
             )
+        # By the CICG's number, then the traps still without one.
+        traps.sort(key=lambda t: (t["number"] is None, t["number"] or 0, t["node_id"]))
         return {
             "traps": traps,
             "visits_today": len(visits),
@@ -1557,9 +1673,100 @@ def create_app(
     @app.patch("/api/traps/{node_id}/profile")
     def update_trap_profile(node_id: int, body: TrapProfileRequest) -> dict[str, Any]:
         updates = body.model_dump(exclude_unset=True)
-        _require_store().update_trap_profile(node_id, updates)
+        store = _require_store()
+        try:
+            store.update_trap_profile(node_id, updates)
+        except sqlite3.IntegrityError:
+            number = updates.get("number")
+            holder = next(
+                (p.node_id for p in store.trap_profiles().values() if p.number == number),
+                None,
+            )
+            who = "otra trampa" if holder is None else f"la trampa de código {trap_code(holder)}"
+            raise HTTPException(
+                status_code=409, detail=f"El número {number} ya lo tiene {who}."
+            ) from None
         app.state.broadcaster.publish({"type": "traps_changed"})
         return {"node_id": node_id, **updates}
+
+    # msg_ids for CALIBRATE, echoed back in CALIBRATION. Random start: an
+    # answer to the previous run's msg_id is also refused by its age.
+    calibrate_ids = itertools.count(random.randrange(1, 0xF000))
+    calibrate_ids_lock = threading.Lock()
+
+    @app.post("/api/traps/{node_id}/calibration")
+    def calibrate_trap(node_id: int, body: CalibrationRequest) -> dict[str, Any]:
+        """One calibration step, sent over the radio and answered by the trap
+        (CALIBRATE/CALIBRATION, docs/protocol/messages.md). Waits for the
+        answer, resending, so the page shows what the trap did, not what was
+        asked."""
+        store = _require_store()
+        gateway = app.state.gateway
+        if gateway is None:
+            raise HTTPException(status_code=503, detail="No hay gateway conectada a la estación.")
+        angle = released = armed = 0
+        if body.action == "move":
+            if body.angle is None:
+                raise HTTPException(status_code=422, detail="Falta el ángulo.")
+            angle = body.angle
+        elif body.action == "save":
+            if body.released is None or body.armed is None:
+                raise HTTPException(
+                    status_code=422, detail="Faltan los ángulos de suelto y armado."
+                )
+            if abs(body.released - body.armed) < payloads.CALIBRATION_MIN_TRAVEL_DEG:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Suelto y armado deben diferir en al menos "
+                        f"{payloads.CALIBRATION_MIN_TRAVEL_DEG}°."
+                    ),
+                )
+            released, armed = body.released, body.armed
+
+        with calibrate_ids_lock:
+            msg_id = next(calibrate_ids) % 0xFFFF + 1
+        raw = frames.encode(
+            frames.Frame(
+                msg_type=payloads.CALIBRATE,
+                node_id=node_id,
+                msg_id=msg_id,
+                payload=payloads.encode_calibrate(
+                    action=_CALIBRATE_ACTIONS[body.action],
+                    angle=angle,
+                    released=released,
+                    armed=armed,
+                ),
+            )
+        )
+        sent_at = time.time() - 1.0  # tolerate the station and store clocks a second apart
+        answer: StoredEvent | None = None
+        for _ in range(_CALIBRATE_ATTEMPTS):
+            if not gateway.write_frame(raw):
+                raise HTTPException(status_code=503, detail="La gateway no está conectada.")
+            deadline = time.monotonic() + _CALIBRATE_WAIT_S
+            while answer is None and time.monotonic() < deadline:
+                answer = store.calibration_answer(node_id, msg_id, since_epoch=sent_at)
+                if answer is None:
+                    time.sleep(_CALIBRATE_POLL_S)
+            if answer is not None:
+                break
+        if answer is None:
+            raise HTTPException(
+                status_code=504,
+                detail=(
+                    "La trampa no respondió. Revisa que esté prendida y al alcance de la "
+                    "gateway. Si su firmware es anterior al 5 de diciembre, calibra por USB."
+                ),
+            )
+        app.state.broadcaster.publish({"type": "traps_changed", "node_id": node_id})
+        result = answer.fields.get("result")
+        if result != payloads.CALIBRATION_OK:
+            raise HTTPException(
+                status_code=422,
+                detail=f"La trampa no lo aceptó: {event_log.calibration_refusal(result)}.",
+            )
+        return _calibration_view(store, node_id)
 
     @app.post("/api/specimens")
     def add_specimen(body: NewSpecimenRequest) -> dict[str, Any]:
@@ -1853,7 +2060,9 @@ def create_app(
     def export_reads() -> Response:
         store = _require_store()
         specimens = {row.tag: row for row in store.specimens()}
-        places = {node_id: p.name or "" for node_id, p in store.trap_profiles().items()}
+        profiles = store.trap_profiles()
+        places = {node_id: p.name or "" for node_id, p in profiles.items()}
+        numbers = {node_id: p.number for node_id, p in profiles.items()}
 
         def rows() -> Iterable[Sequence[object]]:
             for event in store.reads_between():
@@ -1867,6 +2076,7 @@ def create_app(
                     _utc_iso(epoch),
                     "si" if event.node_epoch is not None else "no",
                     trap_code(event.node_id),
+                    numbers.get(event.node_id) or "",
                     places.get(event.node_id, ""),
                     to_biomark(event.tag),
                     event.tag.hex().upper(),
@@ -1888,6 +2098,7 @@ def create_app(
                 "fecha_hora_utc",
                 "hora_confiable",
                 "trampa",
+                "numero_trampa",
                 "lugar",
                 "biomark",
                 "tag_hex",
@@ -1907,7 +2118,9 @@ def create_app(
     def export_visits() -> Response:
         store = _require_store()
         specimens = {row.tag: row for row in store.specimens()}
-        places = {node_id: p.name or "" for node_id, p in store.trap_profiles().items()}
+        profiles = store.trap_profiles()
+        places = {node_id: p.name or "" for node_id, p in profiles.items()}
+        numbers = {node_id: p.number for node_id, p in profiles.items()}
 
         def rows() -> Iterable[Sequence[object]]:
             for visit in group_visits(_readings(store.reads_between())):
@@ -1919,6 +2132,7 @@ def create_app(
                     visit.reads,
                     "si" if visit.clock_trusted else "no",
                     trap_code(visit.node_id),
+                    numbers.get(visit.node_id) or "",
                     places.get(visit.node_id, ""),
                     to_biomark(visit.tag),
                     "registrado" if known else "lectura desconocida",
@@ -1936,6 +2150,7 @@ def create_app(
                 "lecturas",
                 "hora_confiable",
                 "trampa",
+                "numero_trampa",
                 "lugar",
                 "biomark",
                 "clasificacion",

@@ -150,6 +150,9 @@ def test_a_version_7_database_gains_the_capture_record(tmp_path: Path) -> None:
     Store(path).close()
     conn = sqlite3.connect(path)
     conn.execute("ALTER TABLE specimen_capture_day DROP COLUMN details")
+    # Version 9's trap number did not exist yet either.
+    conn.execute("DROP INDEX trap_profile_number")
+    conn.execute("ALTER TABLE trap_profile DROP COLUMN number")
     conn.execute("UPDATE meta SET value = '7' WHERE key = 'schema_version'")
     conn.commit()
     conn.close()
@@ -163,7 +166,7 @@ def test_a_version_7_database_gains_the_capture_record(tmp_path: Path) -> None:
     conn = sqlite3.connect(path)
     version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     conn.close()
-    assert version == str(SCHEMA_VERSION) == "8"
+    assert version == str(SCHEMA_VERSION) == "9"
 
 
 def test_the_visits_summary_covers_the_whole_period(tmp_path: Path) -> None:

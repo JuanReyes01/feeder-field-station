@@ -514,3 +514,85 @@ def test_rejects_a_truncated_targets_payload() -> None:
     (frame,) = payloads.encode_set_targets(targets_version=9, tags=[TAG])
     with pytest.raises(PayloadError):
         payloads.decode_targets(frame[:-1])  # one byte short of its declared count
+
+
+# --- CALIBRATE (0x89) / CALIBRATION (0x08), added 2026-12-05 ----------------
+# The same bytes the firmware's test/test_station_proto pins.
+
+
+def test_encodes_a_calibrate_move_as_an_absolute_angle() -> None:
+    assert payloads.encode_calibrate(action=payloads.CALIBRATE_MOVE, angle=72) == bytes(
+        [0x02, 0x48, 0x00, 0x00]
+    )
+
+
+def test_encodes_a_calibrate_save_with_both_angles() -> None:
+    assert payloads.encode_calibrate(
+        action=payloads.CALIBRATE_SAVE, released=70, armed=50
+    ) == bytes([0x03, 0x00, 0x46, 0x32])
+
+
+def test_a_calibrate_field_wider_than_a_byte_is_refused() -> None:
+    with pytest.raises(ValueError):
+        payloads.encode_calibrate(action=payloads.CALIBRATE_MOVE, angle=256)
+
+
+def test_decodes_a_calibration_answer() -> None:
+    answer = payloads.decode_calibration(bytes([0x34, 0x12, 0x02, 0x00, 0x01, 0x48, 0x46, 0x32]))
+    assert answer == payloads.Calibration(
+        answers_msg_id=0x1234,
+        action=payloads.CALIBRATE_MOVE,
+        result=payloads.CALIBRATION_OK,
+        calibrating=True,
+        angle=72,
+        released=70,
+        armed=50,
+    )
+
+
+def test_decodes_an_unsolicited_report_from_an_uncalibrated_trap() -> None:
+    report = payloads.decode_calibration(bytes([0, 0, 0xFF, 0, 0, 0xFF, 0xFF, 0xFF]))
+    assert report.action == payloads.CALIBRATION_UNSOLICITED
+    assert (report.calibrating, report.angle, report.released, report.armed) == (
+        False,
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_calibration_answer_of_the_wrong_length_is_rejected() -> None:
+    with pytest.raises(PayloadError):
+        payloads.decode_calibration(bytes(7))
+
+
+# --- LINK_REPORT (0x09), added 2026-12-05 -----------------------------------
+# The same bytes the firmware's test/test_station_proto pins.
+
+
+def test_decodes_a_link_report_through_a_relay_with_one_child() -> None:
+    report = payloads.decode_link_report(
+        bytes([0x01, 0x01, 0xB4, 0x9A, 0xBD, 0x01, 0x3C, 0x36, 0xB0, 0x0C, 0x00])
+    )
+    assert report == payloads.LinkReport(
+        reason=payloads.LINK_CHANGED,
+        via_relay=True,
+        parent=0x9AB4,
+        parent_rssi=-67,
+        children=((0x363C, -80, 12),),
+    )
+
+
+def test_decodes_a_direct_link_report_with_nothing_relayed() -> None:
+    report = payloads.decode_link_report(bytes([0x00, 0x00, 0x00, 0x00, 0xC4, 0x00]))
+    assert (report.via_relay, report.parent, report.parent_rssi, report.children) == (
+        False,
+        0,
+        -60,
+        (),
+    )
+
+
+def test_a_link_report_shorter_than_its_children_is_rejected() -> None:
+    with pytest.raises(PayloadError):
+        payloads.decode_link_report(bytes([0x00, 0x00, 0x00, 0x00, 0xC4, 0x01, 0x3C]))

@@ -1942,3 +1942,51 @@ def test_rehydrate_does_not_seed_a_trap_purely_to_check_a_targets_mismatch(
     reopened.rehydrate(registry)
 
     assert 42 not in {trap.node_id for trap in registry.traps()}
+
+
+# --- SCHEMA_VERSION 9: trap_profile gains the CICG's number for the trap -----
+
+
+def test_migration_gives_an_existing_trap_profile_a_number_column(tmp_path: Path) -> None:
+    """A station that already named a place keeps it, and its traps start with
+    no number until the operator gives one."""
+    db_path = tmp_path / "station.db"
+    store = Store(db_path)
+    store.update_trap_profile(0x9AB4, {"name": "Jardín", "has_latch": True})
+    conn = store._conn
+    conn.execute("DROP INDEX trap_profile_number")
+    conn.execute("ALTER TABLE trap_profile DROP COLUMN number")
+    conn.execute("UPDATE meta SET value = '8' WHERE key = 'schema_version'")
+    conn.commit()
+    store.close()
+
+    migrated = Store(db_path)
+    profile = migrated.trap_profiles()[0x9AB4]
+    assert (profile.name, profile.has_latch, profile.number) == ("Jardín", True, None)
+    migrated.update_trap_profile(0x9AB4, {"number": 3})
+    assert migrated.trap_profiles()[0x9AB4].number == 3
+    migrated.close()
+    Store(db_path).close()  # reopening does not run the migration again
+
+
+def test_two_traps_never_share_a_number(tmp_path: Path) -> None:
+    store = Store(tmp_path / "station.db")
+    store.update_trap_profile(1, {"number": 3})
+    with pytest.raises(sqlite3.IntegrityError):
+        store.update_trap_profile(2, {"number": 3})
+    assert 2 not in store.trap_profiles()  # the failed change left nothing behind
+    store.update_trap_profile(1, {"number": None})
+    store.update_trap_profile(2, {"number": 3})
+    assert (store.trap_profiles()[1].number, store.trap_profiles()[2].number) == (None, 3)
+
+
+def test_a_database_an_older_station_opened_in_between_still_opens(tmp_path: Path) -> None:
+    """rc10 writes schema_version 8 back over a 9; the number column is still
+    there and the next open must not try to add it again."""
+    db_path = tmp_path / "station.db"
+    store = Store(db_path)
+    store.update_trap_profile(1, {"number": 2})
+    store._conn.execute("UPDATE meta SET value = '8' WHERE key = 'schema_version'")
+    store._conn.commit()
+    store.close()
+    assert Store(db_path).trap_profiles()[1].number == 2

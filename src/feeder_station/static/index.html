@@ -361,6 +361,18 @@ function trapName(id) { return trapById(id)?.name || `Trampa ${trapCode(id)}`; }
 
 function isPrepared(t) { return t.setup_done; }
 
+// How the trap reaches the gateway, from its own LINK_REPORT: directly, or
+// through another trap acting as relay; and which traps it relays for.
+function linkNote(t) {
+  const l = t.link;
+  if (!l) return ["", ""];
+  const signal = l.rssi != null ? ` · ${l.rssi} dBm` : "";
+  let text = l.via_relay ? `Por relay: ${trapName(l.parent)}${signal}` : `Directa a la gateway${signal}`;
+  if (l.children?.length) text += ` · relay de ${l.children.map((c) => trapName(c.node_id)).join(", ")}`;
+  if (!l.fresh) return [`${text} (reporte de ${ago(epochIso(l.epoch)).toLowerCase()})`, "muted"];
+  return [text, l.via_relay ? "warn" : "ok"];
+}
+
 function stateLabel(t) {
   if (t.has_latch === false) return "Solo lector";
   if (!t.state) return "Sin reporte";
@@ -637,9 +649,125 @@ async function setLatch(id, hasLatch) {
   if (!hasLatch) location.hash = `#/trampa/${id}/visits`;
 }
 
-async function saveTrapName(id) {
-  await act(`/api/traps/${id}/profile`, jsonBody("PATCH", { name: $("trap-name").value.trim() || null }));
+// The CICG's number ("Trampa 3") and, on the configuration tab, the place.
+async function saveTrapProfile(id) {
+  const raw = $("trap-number").value.trim();
+  const body = { number: raw === "" ? null : Number(raw) };
+  if ($("trap-name")) body.name = $("trap-name").value.trim() || null;
+  await act(`/api/traps/${id}/profile`, jsonBody("PATCH", body), "Guardado.");
   document.activeElement?.blur();
+}
+
+// --- Calibrating the latch from the station ---------------------------------
+// Each step goes to the trap over the radio and waits for its answer
+// (CALIBRATE/CALIBRATION): the angle on screen is the one the trap confirmed.
+// The marks start from the angles the trap has saved, or from the last ones
+// the station heard from it, so a trap that lost them only needs "Guardar".
+const CALIB_MIN_TRAVEL = 5; // the firmware's TRAP_CYCLE_GEOMETRY_MIN_TRAVEL_DEG
+ui.calib = {};
+ui.calibBusy = null;
+
+function calibMarks(t) {
+  if (!ui.calib[t.node_id]) {
+    const c = t.calibration || {};
+    const from = c.released != null && c.armed != null ? c : (c.remembered || {});
+    ui.calib[t.node_id] = { released: from.released ?? null, armed: from.armed ?? null };
+  }
+  return ui.calib[t.node_id];
+}
+
+async function calibStep(id, body, done) {
+  if (ui.calibBusy !== null) return;
+  if (body.action === "start") delete ui.calib[id];
+  ui.calibBusy = id;
+  render(true);
+  try {
+    await api(`/api/traps/${id}/calibration`, jsonBody("POST", body));
+    if (done) toast(done);
+  } catch (error) {
+    toast(error.message, { error: true });
+  } finally {
+    ui.calibBusy = null;
+    await refresh(true);
+  }
+}
+
+function calibMove(id, delta) {
+  const t = trapById(id);
+  if (!t) return;
+  const from = t.calibration?.angle ?? calibMarks(t).released ?? 90;
+  return calibStep(id, { action: "move", angle: Math.max(0, Math.min(180, from + delta)) });
+}
+
+function calibGo(id, angle) { return calibStep(id, { action: "move", angle }); }
+
+function calibMark(id, which) {
+  const t = trapById(id);
+  const angle = t?.calibration?.angle;
+  if (angle == null) return;
+  calibMarks(t)[which] = angle;
+  render(true);
+}
+
+function calibSave(id) {
+  const m = calibMarks(trapById(id));
+  return calibStep(id, { action: "save", released: m.released, armed: m.armed },
+    `Guardado en la trampa: suelto ${m.released}°, armado ${m.armed}°.`);
+}
+
+function calibEnd(id) {
+  const calibrated = trapById(id)?.calibration?.released != null;
+  return calibStep(id, { action: "end" }, calibrated
+    ? "Calibración terminada: la trampa se arma sola en unos segundos."
+    : "Calibración terminada. La trampa sigue sin calibrar.");
+}
+
+function calibSummary(t) {
+  const c = t.calibration || {};
+  if (c.released == null || c.armed == null) return ["Sin calibrar", "warn"];
+  const when = c.saved_epoch ? ` · ${whenLong(c.saved_epoch).toLowerCase()}` : "";
+  return [`Suelto ${c.released}°, armado ${c.armed}°${when}`, "ok"];
+}
+
+function calibrationPanel(t) {
+  const c = t.calibration || {};
+  const id = t.node_id;
+  const busy = ui.calibBusy !== null;
+  const off = (blocked) => (busy || blocked ? "disabled" : "");
+  if (!c.calibrating) {
+    const [summary, css] = calibSummary(t);
+    const lost = c.released == null && c.remembered
+      ? `<div class="small">La estación recuerda suelto ${c.remembered.released}° y armado ${c.remembered.armed}° para esta trampa: al empezar quedan marcados, listos para guardar.</div>` : "";
+    const label = ui.calibBusy === id ? "Esperando a la trampa…" : (c.released != null ? "Recalibrar" : "Empezar calibración");
+    return `<div class="stack">
+      <div class="${css} strong">${escapeHtml(summary)}</div>${lost}
+      <div class="row"><button class="${c.released != null ? "" : "primary"}" ${off(false)} onclick="calibStep(${id}, { action: 'start' })">${label}</button></div>
+      <p class="small muted" style="margin:0">Mientras calibras, la trampa queda suelta: no se arma ni dispara.${c.supported ? "" : " Una trampa con firmware anterior al 5 de diciembre no responde: esa se calibra por USB con <code>pio run -e calibrate -t upload -t monitor</code>."}</p>
+    </div>`;
+  }
+  const m = calibMarks(t);
+  const angle = c.angle;
+  const travelOk = m.released != null && m.armed != null && Math.abs(m.released - m.armed) >= CALIB_MIN_TRAVEL;
+  const step = (d) => `<button ${off(false)} onclick="calibMove(${id}, ${d})">${d > 0 ? "+" : "−"}${Math.abs(d)}°</button>`;
+  const mark = (which, label, hint) => `<div class="line"><span><span class="strong">${label}</span> <span class="small muted">${hint}</span></span>
+      <span>${m[which] == null ? '<span class="muted">sin marcar</span>' : `${m[which]}° <button ${off(false)} onclick="calibGo(${id}, ${m[which]})">Ir</button>`}</span></div>`;
+  return `<div class="stack">
+    <div class="banner banner-info"><div><span class="strong">Calibrando.</span> La trampa está suelta y no dispara. Mueve de a poco y sin forzar contra un tope: el servo queda sin fuerza 3 s después de cada movimiento.</div></div>
+    <div><div class="small muted">Ángulo que confirmó la trampa</div><div class="state">${angle == null ? "—" : `${angle}°`}</div>${ui.calibBusy === id ? '<div class="small muted">Esperando a la trampa…</div>' : ""}</div>
+    <div class="row">${step(-5)}${step(-1)}${step(1)}${step(5)}<button ${off(false)} onclick="calibGo(${id}, 90)">Ir a 90°</button></div>
+    <div class="row">
+      <button ${off(angle == null)} onclick="calibMark(${id}, 'released')">Este es SUELTO</button>
+      <button ${off(angle == null)} onclick="calibMark(${id}, 'armed')">Este es ARMADO</button>
+    </div>
+    <div>${mark("released", "Suelto", "alambre abajo, libera el aro")}${mark("armed", "Armado", "alambre arriba, sostiene el aro")}
+      ${m.released != null && m.armed != null && !travelOk ? `<div class="warn small">Suelto y armado deben diferir en al menos ${CALIB_MIN_TRAVEL}°.</div>` : ""}</div>
+    <div class="row"><button class="primary" ${off(!travelOk)} onclick="calibSave(${id})">Guardar en la trampa</button><button ${off(false)} onclick="calibEnd(${id})">Terminar</button></div>
+    ${c.released != null ? `<p class="small muted" style="margin:0">Guardado en la trampa: suelto ${c.released}°, armado ${c.armed}°.</p>` : '<p class="small muted" style="margin:0">La trampa todavía no tiene ángulos guardados.</p>'}
+  </div>`;
+}
+
+function trapNumberInput(t) {
+  return `<input id="trap-number" type="number" min="1" max="999" step="1" inputmode="numeric" value="${t.number ?? ""}" placeholder="3">`;
 }
 
 function subjectByTag(tag) { return (data.specimens?.specimens || []).find((s) => s.tag === tag); }
@@ -774,9 +902,10 @@ function renderInicio() {
   const rows = traps.map((t) => {
     const [clock, clockClass] = clockNote(t);
     const [list, listClass] = listNote(t);
+    const [link, linkClass] = linkNote(t);
     const wanted = t.wanted?.length ?? 0;
     return `<tr>
-      <td><a class="strong" href="#/trampa/${t.node_id}">${escapeHtml(t.name)}</a></td>
+      <td><a class="strong" href="#/trampa/${t.node_id}">${escapeHtml(t.name)}</a>${t.number != null ? ` <span class="small muted mono">${escapeHtml(t.code)}</span>` : ""}${link ? `<br><span class="small ${linkClass}">${escapeHtml(link)}</span>` : ""}</td>
       <td class="strong ${isPrepared(t) ? stateClass(t) : "info"}">${isPrepared(t) ? escapeHtml(stateLabel(t)) : "Falta preparar"}</td>
       <td class="${t.reachable ? "" : "warn strong"}">${t.reachable ? "" : "Sin señal · "}${escapeHtml(ago(t.last_seen))}</td>
       <td><span class="mono">${clockTime(t.clock_epoch)}</span><br><span class="${clockClass}">${clock}</span></td>
@@ -833,7 +962,8 @@ function renderTrampa(id, requestedTab) {
   $("screen").innerHTML = `
     <nav class="crumbs" aria-label="Ruta"><a href="#/inicio">Inicio</a><span aria-hidden="true">›</span><span>${escapeHtml(t.name)}</span></nav>
     <div><h1>${escapeHtml(t.name)}</h1>
-      <div class="small muted">${escapeHtml(stateLabel(t))} · Última señal: ${escapeHtml(ago(t.last_seen).toLowerCase())} · ${t.has_latch === null ? "Sin definir" : t.has_latch ? "Con pestillo" : "Solo lector"}</div></div>
+      <div class="small muted">${t.number != null ? `Código ${escapeHtml(t.code)} · ` : ""}${escapeHtml(stateLabel(t))} · Última señal: ${escapeHtml(ago(t.last_seen).toLowerCase())} · ${t.has_latch === null ? "Sin definir" : t.has_latch ? "Con pestillo" : "Solo lector"}</div>
+      ${t.link ? `<div class="small ${linkNote(t)[1]} strong">${escapeHtml(linkNote(t)[0])}</div>` : ""}</div>
     <div class="tabs" role="tablist">${tabLinks}</div>
     ${body}`;
   if (tab === "visits") loadVisits({ nodeId: t.node_id, days: 1 });
@@ -923,8 +1053,12 @@ function renderPrep(t) {
   const [clock, clockClass] = clockNote(t);
   const latch = t.has_latch === true;
   return `<div class="stack narrow">
-    <div class="card step"><div class="strong">1. Conexión y hora</div>
-      <div class="ok">Conectada sola al prenderla.</div>
+    <div class="card step"><div class="strong">1. Conexión, número y hora</div>
+      <div class="ok">Conectada sola al prenderla. Código de la placa: <span class="mono">${escapeHtml(t.code)}</span>.</div>
+      <form onsubmit="event.preventDefault(); saveTrapProfile(${t.node_id})" class="row" style="align-items:flex-end">
+        <label style="flex:0 1 180px">Número de la trampa${trapNumberInput(t)}</label>
+        <button>Guardar</button>
+      </form>
       <div>Hora en la trampa: <span class="mono">${clockTime(t.clock_epoch)}</span> · <span class="${clockClass}">${clock}</span></div></div>
     <div class="card step"><div class="strong">2. ¿Tiene pestillo?</div>
       <div class="segmented" role="group" aria-label="Tipo de trampa">
@@ -933,9 +1067,8 @@ function renderPrep(t) {
       </div></div>
     ${latch ? `
     <div class="card step"><div class="strong">3. Calibrar el pestillo</div>
-      <p style="margin:0">Por ahora se hace por USB, una vez por trampa, y al cambiar el servo:</p>
-      <code>pio run -e calibrate -t upload -t monitor</code>
-      <p class="small muted" style="margin:0">Los ángulos quedan guardados en la trampa. Si no está calibrada, rechaza armar y el fallo sale en la bitácora.</p></div>
+      <p class="small muted" style="margin:0">Una vez por trampa, y otra vez al cambiar el servo o el brazo. Los ángulos quedan guardados en la trampa; sin ellos, la trampa rechaza armar.</p>
+      ${calibrationPanel(t)}</div>
     <div class="card step"><div class="strong">4. Escoger a quién capturar</div>${trapListEditor(t)}</div>
     <div class="card step"><div class="strong">5. Armado</div>
       <div>La trampa se arma sola. Estado ahora: <span class="strong ${stateClass(t)}">${escapeHtml(stateLabel(t))}</span></div>
@@ -985,26 +1118,29 @@ function renderConfig(t) {
   const [clock, clockClass] = clockNote(t);
   const [list, listClass] = listNote(t);
   const lines = [
-    ["Identificador", `${t.code} (sale de su MAC)`, ""],
+    ["Código de la placa", `${t.code} (sale de su MAC, no cambia)`, ""],
     ["Última señal", ago(t.last_seen), t.reachable ? "" : "warn"],
+    ["Enlace con la estación", ...(t.link ? linkNote(t) : ["Sin dato: firmware anterior al 5 de diciembre", "muted"])],
     ["Hora en la trampa", clockTime(t.clock_epoch), ""],
     ["Estado de la hora", clock, clockClass],
     ["Lista de interés", `Versión ${t.targets_version ?? "—"}, ${count(t.reported?.length ?? 0, "tag", "tags")}`, ""],
     ["Estado de la lista", list, listClass],
-    ["Calibración del pestillo", "Guardada en la trampa, por USB", ""],
     ["Batería", t.battery_mv ? `${t.battery_mv} mV` : "Sin lectura en esta versión", ""],
   ];
   return `<div class="card narrow stack">
-    <form onsubmit="event.preventDefault(); saveTrapName(${t.node_id})" class="row" style="align-items:flex-end">
+    <form onsubmit="event.preventDefault(); saveTrapProfile(${t.node_id})" class="row" style="align-items:flex-end">
+      <label style="flex:0 1 120px">Número${trapNumberInput(t)}</label>
       <label style="flex:1 1 240px">Lugar (opcional)<input id="trap-name" value="${escapeHtml(t.place || "")}" placeholder="Comedero del jardín"></label>
       <button>Guardar</button>
     </form>
+    <p class="small muted" style="margin:0">El número es el del CICG, el que va en la caja: la trampa se llama "Trampa" y ese número. El código ${escapeHtml(t.code)} sale de la placa y no cambia.</p>
     <div><div class="small muted" style="margin-bottom:4px">Tipo</div>
       <div class="segmented" role="group" aria-label="Tipo de trampa">
         <button aria-pressed="${t.has_latch === true}" onclick="setTrapType(${t.node_id}, true)">Con pestillo</button>
         <button aria-pressed="${t.has_latch === false}" onclick="setTrapType(${t.node_id}, false)">Solo lector</button>
       </div></div>
     <div>${lines.map(([k, v, css]) => `<div class="line"><span class="muted">${k}</span><span class="${css}">${escapeHtml(v)}</span></div>`).join("")}</div>
+    ${t.has_latch ? `<div><div class="small strong muted" style="margin-bottom:4px">Calibración del pestillo</div>${calibrationPanel(t)}</div>` : ""}
     ${t.has_latch ? `<div class="row"><button onclick="redoPrep(${t.node_id})">Volver a preparar</button></div>` : ""}
   </div>`;
 }

@@ -81,7 +81,7 @@ def _boot_count_is_newer(candidate: int, stored: int) -> bool:
     return 0 < forward_distance < _BOOT_COUNT_MODULUS // 2
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +178,8 @@ CREATE TABLE IF NOT EXISTS specimen_capture_day (
 
 -- SCHEMA_VERSION 5: what the station knows about a trap that the trap cannot
 -- say itself. Traps join on their own; this row appears only once an operator
--- has said something about one.
+-- has said something about one. SCHEMA_VERSION 9 adds `number`, the CICG's own
+-- number for the trap (unique, see the migration).
 CREATE TABLE IF NOT EXISTS trap_profile (
     node_id    INTEGER PRIMARY KEY,
     name       TEXT,
@@ -322,6 +323,18 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     if previous_version < 8:
         # Read again from the file on the next import; nothing to backfill.
         conn.execute("ALTER TABLE specimen_capture_day ADD COLUMN details TEXT")
+    if previous_version < 9:
+        # The number the CICG gives a trap ("Trampa 3"), set by the operator.
+        # The hex code from the board's MAC stays the trap's id; the number is
+        # what people read. Two traps never share one (NULLs do not collide).
+        # Checked, not assumed: an older station opened in between writes its
+        # own lower version back, and this must not fail the next time.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(trap_profile)")}
+        if "number" not in columns:
+            conn.execute("ALTER TABLE trap_profile ADD COLUMN number INTEGER")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS trap_profile_number ON trap_profile (number)"
+        )
 
     conn.execute(
         """
@@ -436,6 +449,7 @@ class TrapProfile:
     name: str | None = None
     has_latch: bool | None = None
     setup_done: bool = False
+    number: int | None = None
 
 
 # The only fields an operator may edit on a specimen (pending.md: "keep the
@@ -1123,7 +1137,7 @@ class Store:
 
     def trap_profiles(self) -> dict[int, TrapProfile]:
         rows = self._conn.execute(
-            "SELECT node_id, name, has_latch, setup_done FROM trap_profile"
+            "SELECT node_id, name, has_latch, setup_done, number FROM trap_profile"
         ).fetchall()
         return {
             node_id: TrapProfile(
@@ -1131,8 +1145,9 @@ class Store:
                 name=name,
                 has_latch=None if has_latch is None else bool(has_latch),
                 setup_done=bool(setup_done),
+                number=number,
             )
-            for node_id, name, has_latch, setup_done in rows
+            for node_id, name, has_latch, setup_done, number in rows
         }
 
     def traps_paused(self) -> bool:
@@ -1176,7 +1191,7 @@ class Store:
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute("INSERT OR IGNORE INTO trap_profile (node_id) VALUES (?)", (node_id,))
-            for key in ("name", "has_latch", "setup_done"):
+            for key in ("name", "has_latch", "setup_done", "number"):
                 if key in fields:
                     conn.execute(
                         f"UPDATE trap_profile SET {key} = ? WHERE node_id = ?",
@@ -1448,6 +1463,54 @@ class Store:
         targets_version, tags_json = row
         tags = tuple(bytes.fromhex(tag) for tag in json.loads(tags_json))
         return targets_version, tags
+
+    def calibration_reports(
+        self, node_id: int
+    ) -> tuple[StoredEvent | None, StoredEvent | None, StoredEvent | None]:
+        """A trap's CALIBRATION rows the station needs: the latest one, the
+        latest that carried saved angles (what the station remembers for the
+        trap, even after the trap itself lost them), and the latest SAVE the
+        trap accepted. The event log is the record; nothing is copied."""
+
+        def one(condition: str) -> StoredEvent | None:
+            row = self._conn.execute(
+                f"""
+                SELECT {_SELECT_COLUMNS} FROM event
+                 WHERE node_id = ? AND msg_type = ? {condition}
+                 ORDER BY seq DESC LIMIT 1
+                """,
+                (node_id, payloads.CALIBRATION),
+            ).fetchone()
+            return None if row is None else _row_to_event(row)
+
+        return (
+            one(""),
+            one(
+                "AND json_extract(fields, '$.released') IS NOT NULL "
+                "AND json_extract(fields, '$.armed') IS NOT NULL"
+            ),
+            one(
+                f"AND json_extract(fields, '$.action') = {payloads.CALIBRATE_SAVE} "
+                f"AND json_extract(fields, '$.result') = {payloads.CALIBRATION_OK}"
+            ),
+        )
+
+    def calibration_answer(
+        self, node_id: int, answers_msg_id: int, *, since_epoch: float
+    ) -> StoredEvent | None:
+        """The trap's answer to the CALIBRATE sent with ``answers_msg_id``,
+        received no earlier than ``since_epoch`` (msg_ids restart with the
+        station, so an old answer must not pass for a new one)."""
+        row = self._conn.execute(
+            f"""
+            SELECT {_SELECT_COLUMNS} FROM event
+             WHERE node_id = ? AND msg_type = ? AND received_epoch >= ?
+               AND json_extract(fields, '$.answers_msg_id') = ?
+             ORDER BY seq DESC LIMIT 1
+            """,
+            (node_id, payloads.CALIBRATION, since_epoch, answers_msg_id),
+        ).fetchone()
+        return None if row is None else _row_to_event(row)
 
     def latest(self, node_id: int, msg_type: int) -> StoredEvent | None:
         row = self._conn.execute(

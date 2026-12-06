@@ -39,6 +39,17 @@ sección se llama con el número de versión, sin la "v" y sin "-rc".
 - Visitas agrupadas como en feeder-analysis (3 s sin leer cierran la visita)
   y exportación de lecturas y visitas a CSV.
 - Las trampas aparecen solas al prenderse, con el nombre que sale de su MAC.
+- Cada trampa lleva el número que le pone el CICG ("Trampa 3"), en
+  Preparar o en Configuración. El código de la placa (el que sale de su MAC)
+  se sigue viendo al lado y no cambia; dos trampas no pueden tener el mismo
+  número. Las exportaciones traen la columna numero_trampa.
+- El pestillo se calibra desde la estación (Preparar, paso 3, o
+  Configuración): la trampa queda suelta y sin disparar, se mueve el servo de
+  a 1 o 5 grados, se marcan SUELTO y ARMADO y se guardan en la trampa. Cada
+  paso espera la respuesta de la trampa y la pantalla muestra el ángulo que
+  ella confirmó. La estación recuerda los últimos ángulos de cada trampa y
+  los ofrece si la trampa los perdió. Necesita el firmware de la trampa del
+  5 de diciembre o más nuevo; la calibración por USB sigue funcionando.
 - La trampa queda siempre armada: "Disparar (prueba)" suelta y rearma sin
   registrar captura; "Desarmar para mantenimiento" la deja suelta.
 - Al responder una captura ("Capturado" o "Sin colibrí") la trampa vuelve a

@@ -31,6 +31,8 @@ CAPTURED = 0x04
 FAULT = 0x05
 READS = 0x06
 TARGETS = 0x07
+CALIBRATION = 0x08
+LINK_REPORT = 0x09
 ACK = 0x7F
 
 # Downlink message types (docs/protocol/messages.md, "Downlink, station to node").
@@ -42,6 +44,25 @@ TIME_SYNC = 0x85
 GET_BACKLOG = 0x86
 GET_TARGETS = 0x87
 RESOLVE_CAPTURE = 0x88
+CALIBRATE = 0x89
+
+# CALIBRATE actions, CALIBRATION results (docs/protocol/messages.md, added
+# 2026-12-05): the latch calibrated from the station instead of over USB.
+CALIBRATE_REPORT = 0
+CALIBRATE_START = 1
+CALIBRATE_MOVE = 2
+CALIBRATE_SAVE = 3
+CALIBRATE_END = 4
+CALIBRATION_UNSOLICITED = 0xFF  # `action` of a report nothing asked for
+CALIBRATION_NONE = 0xFF  # no angle
+CALIBRATION_OK = 0
+CALIBRATION_BAD_ANGLE = 1
+CALIBRATION_BAD_GEOMETRY = 2
+CALIBRATION_SAVE_FAILED = 3
+CALIBRATION_UNKNOWN_ACTION = 4
+# The firmware's TRAP_CYCLE_GEOMETRY_MIN_TRAVEL_DEG: released and armed closer
+# than this are refused, on the trap and here before sending.
+CALIBRATION_MIN_TRAVEL_DEG = 5
 
 TAG_BYTES = 7
 
@@ -310,6 +331,101 @@ def encode_arm(*, expires_epoch: int) -> bytes:
             (expires_epoch >> 16) & 0xFF,
             (expires_epoch >> 24) & 0xFF,
         ]
+    )
+
+
+def encode_calibrate(*, action: int, angle: int = 0, released: int = 0, armed: int = 0) -> bytes:
+    # action, angle, released, armed: 1 byte each (messages.md). MOVE reads
+    # `angle`, SAVE reads `released`/`armed`; the rest go as 0.
+    values = (action, angle, released, armed)
+    if any(not 0 <= value <= 0xFF for value in values):
+        raise ValueError(f"CALIBRATE fields must fit one byte each, got {values}")
+    return bytes(values)
+
+
+@dataclass(frozen=True)
+class Calibration:
+    """A trap's answer to `CALIBRATE`, or its unsolicited report after `HELLO`
+    (`answers_msg_id` 0, `action` `CALIBRATION_UNSOLICITED`). Angles are
+    ``None`` where the wire says `0xFF`: no MOVE yet, or nothing saved."""
+
+    answers_msg_id: int
+    action: int
+    result: int
+    calibrating: bool
+    angle: int | None
+    released: int | None
+    armed: int | None
+
+
+def decode_calibration(payload: bytes) -> Calibration:
+    _require_len(payload, 8, "CALIBRATION")
+
+    def angle(value: int) -> int | None:
+        return None if value == CALIBRATION_NONE else value
+
+    return Calibration(
+        answers_msg_id=payload[0] | (payload[1] << 8),
+        action=payload[2],
+        result=payload[3],
+        calibrating=payload[4] != 0,
+        angle=angle(payload[5]),
+        released=angle(payload[6]),
+        armed=angle(payload[7]),
+    )
+
+
+# LINK_REPORT reasons (docs/protocol/messages.md, added 2026-12-05).
+LINK_PERIODIC = 0
+LINK_CHANGED = 1
+_LINK_REPORT_HEADER_BYTES = 6
+_LINK_REPORT_CHILD_BYTES = 5
+
+
+def _dbm(value: int) -> int | None:
+    """A signed-byte RSSI; 0 means the trap did not know."""
+    if value == 0:
+        return None
+    return value - 256 if value >= 128 else value
+
+
+@dataclass(frozen=True)
+class LinkReport:
+    """How a trap reaches the gateway, and which traps it relays for.
+    ``parent`` is the relay's node_id, 0 for the gateway itself. Each child is
+    ``(node_id, rssi, frames relayed since the previous report)``."""
+
+    reason: int
+    via_relay: bool
+    parent: int
+    parent_rssi: int | None
+    children: tuple[tuple[int, int | None, int], ...]
+
+
+def decode_link_report(payload: bytes) -> LinkReport:
+    # reason (1), via_relay (1), parent (2), parent_rssi (1), child_count (1),
+    # then child_count x [node_id (2), rssi (1), frames (2)] -- messages.md.
+    _require_min_len(payload, _LINK_REPORT_HEADER_BYTES, "LINK_REPORT")
+    count = payload[5]
+    _require_len(
+        payload, _LINK_REPORT_HEADER_BYTES + count * _LINK_REPORT_CHILD_BYTES, "LINK_REPORT"
+    )
+    children = []
+    for i in range(count):
+        at = _LINK_REPORT_HEADER_BYTES + i * _LINK_REPORT_CHILD_BYTES
+        children.append(
+            (
+                payload[at] | (payload[at + 1] << 8),
+                _dbm(payload[at + 2]),
+                payload[at + 3] | (payload[at + 4] << 8),
+            )
+        )
+    return LinkReport(
+        reason=payload[0],
+        via_relay=payload[1] != 0,
+        parent=payload[2] | (payload[3] << 8),
+        parent_rssi=_dbm(payload[4]),
+        children=tuple(children),
     )
 
 

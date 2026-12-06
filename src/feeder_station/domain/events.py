@@ -67,6 +67,8 @@ _DECODERS: Mapping[int, Callable[[bytes], object]] = {
     payloads.CAPTURED: payloads.decode_captured,
     payloads.FAULT: payloads.decode_fault,
     payloads.TARGETS: payloads.decode_targets,
+    payloads.CALIBRATION: payloads.decode_calibration,
+    payloads.LINK_REPORT: payloads.decode_link_report,
     payloads.ACK: payloads.decode_ack,
 }
 
