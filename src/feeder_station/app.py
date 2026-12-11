@@ -9,6 +9,7 @@ somebody opening the interface hours after a capture still sees it (S3).
 from __future__ import annotations
 
 import asyncio
+import bisect
 import csv
 import io
 import itertools
@@ -32,32 +33,56 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from pydantic import BaseModel, Field, field_validator
 
 from feeder_station import __version__
+from feeder_station.adapters import updates as updates_adapter
 from feeder_station.adapters.clock import Clock, StationClock
+from feeder_station.adapters.esp_flasher import FlasherError, esptool_connect
 from feeder_station.adapters.export import export_station
+from feeder_station.adapters.firmware_update import (
+    FIRMWARE_RELEASES_URL,
+    FirmwareCatalog,
+    FirmwareUpdater,
+)
 from feeder_station.adapters.serial_gateway import (
     AUTO_DEVICE,
     LinkState,
     SerialGateway,
     device_config_for,
 )
-from feeder_station.adapters.settings import StationSettings, save_settings
+from feeder_station.adapters.settings import load_settings, remember_gateway_mac, update_settings
 from feeder_station.adapters.specimen_import import read_specimens
-from feeder_station.adapters.store import CaptureRecord, CaptureRow, SpecimenRow, Store, StoredEvent
+from feeder_station.adapters.store import (
+    CaptureRecord,
+    CaptureRow,
+    SpecimenRow,
+    Store,
+    StoredEvent,
+    TrapLocation,
+)
 from feeder_station.adapters.updates import UpdateChecker
 from feeder_station.adapters.workers import FrameGateway, WorkerStatus, start_workers
 from feeder_station.config import StationConfig
-from feeder_station.domain import event_log, frames, pacing, payloads
+from feeder_station.domain import event_log, frames, payloads
+from feeder_station.domain import firmware as fw
+from feeder_station.domain.capture_control import (
+    capture_day,
+    format_local_time,
+    local_to_utc_minute,
+    parse_local_time,
+    utc_to_local_minute,
+)
 from feeder_station.domain.commands import CommandKind
 from feeder_station.domain.events import (
     OPERATOR_ARM,
     OPERATOR_CANCEL_COMMAND,
     OPERATOR_CAPTURE_ACKNOWLEDGED,
+    OPERATOR_CLOSE,
     OPERATOR_DISARM,
+    OPERATOR_SET_CAPTURE,
     OPERATOR_SET_TARGETS,
     StationEvent,
 )
 from feeder_station.domain.measures import CAPTURE_FIELDS, GROUPS, MEASURES, summarize
-from feeder_station.domain.payloads import TAG_BYTES, TAGS_PER_SET_TARGETS_FRAME
+from feeder_station.domain.payloads import LEGACY_MAX_TARGET_TAGS, MAX_TARGET_TAGS, TAG_BYTES
 from feeder_station.domain.tags import parse_tag, to_biomark
 from feeder_station.domain.traps import Registry, Trap, TrapState
 from feeder_station.domain.visits import DEFAULT_GAP_SECONDS, Reading, Visit, group_visits
@@ -73,20 +98,15 @@ _INDEX_HTML = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
 _TAG_HEX_PATTERN = re.compile(rf"[0-9A-Fa-f]{{{TAG_BYTES * 2}}}")
 
-# BEHAVIOUR 1 (verify-report-final.md, sdd-verify field-station-p4): the
-# other half of the fix in adapters/command_sender.py -- charging N tokens
-# for an N-chunk SET_TARGETS (domain/pacing.py::try_consume_n) only helps if
-# a chunked send can ever actually collect N tokens. The shared bucket never
-# holds more than pacing.DEFAULT_CAPACITY tokens at once, by design -- that
-# is the station's *whole* burst allowance, shared across every trap in a
-# roster of at least ten (S5), not a per-trap grant -- so a tag list needing
-# more chunks than the bucket can ever hold would be refused by the budget
-# forever, not merely paced. Bounding the list at exactly that many chunks
-# is the only value that keeps every accepted edit sendable: an operator-
-# typed list has no legitimate reason to need more (S13: this is meant to
-# stay small enough to type or paste by hand), and it caps how much of the
-# station's entire burst allowance one trap's single edit can ever claim.
-_MAX_TARGET_TAGS = int(pacing.DEFAULT_CAPACITY) * TAGS_PER_SET_TARGETS_FRAME
+# The longest list of interest one trap can hold (832 tags, 32 SET_TARGETS
+# parts: `payloads.MAX_TARGET_TAGS`, mirroring the firmware's
+# TARGET_LIST_MAX_PARTS). Refused here, at the edit, on every route that can
+# lengthen a list, so the station never sends a list the trap would refuse
+# whole. It used to be 3 parts (78 tags), tied to the send budget's burst
+# size (`pacing.DEFAULT_CAPACITY`) because a split list had to be paid for all
+# at once; since 2026-12-07 it goes out part by part
+# (adapters/command_sender.py::_send_set_targets) and only the trap bounds it.
+_MAX_TARGET_TAGS = MAX_TARGET_TAGS
 
 # station/live-reads-view: how far back GET /api/reads looks. A page left
 # open for hours must not have its view grow unbounded -- old reads simply
@@ -131,13 +151,11 @@ class TargetsRequest(BaseModel):
     @field_validator("tags")
     @classmethod
     def _tags_are_well_formed(cls, tags: list[str]) -> list[str]:
-        # BEHAVIOUR 1: rejected before the version bump and the store write
-        # below, not merely paced -- an unbounded list is how the chunked
-        # SET_TARGETS budget bypass was reachable through this route at all.
+        # Rejected before the version bump and the store write below: a
+        # trap refuses a longer list whole and keeps hunting the old one.
         if len(tags) > _MAX_TARGET_TAGS:
             raise ValueError(
-                f"tag list has {len(tags)} tags, more than the {_MAX_TARGET_TAGS} this "
-                "station can ever budget tokens for in one chunked SET_TARGETS send"
+                f"tag list has {len(tags)} tags, more than the {_MAX_TARGET_TAGS} a trap can hold"
             )
         for tag in tags:
             if not _TAG_HEX_PATTERN.fullmatch(tag):
@@ -167,6 +185,32 @@ class InterestChangeRequest(BaseModel):
     node_id: int | None = None
     tags: list[str] = []
     entries: list[str] = []
+
+
+class LocationRequest(BaseModel):
+    """Where a trap is: a place's name and its coordinates as a phone's GPS
+    gives them (decimal degrees, WGS84), altitude in metres. ``since`` is the
+    station's local time ("2026-12-07T09:12"), only for moving the trap or
+    correcting when it moved."""
+
+    place: str | None = Field(default=None, max_length=120)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    alt: float | None = Field(default=None, ge=-500, le=9000)
+    since: str | None = None
+
+    @field_validator("place")
+    @classmethod
+    def _strip_place(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
+class AutoPauseRequest(BaseModel):
+    enabled: bool
+    local_time: str | None = None
+    # The hour the station resumes the traps, "HH:MM", or None: by hand.
+    # Left out, it stays as it was.
+    resume_local_time: str | None = None
 
 
 class TrapProfileRequest(BaseModel):
@@ -266,6 +310,21 @@ def _link_view(store: Store, node_id: int, now_epoch: float) -> dict[str, Any] |
         "epoch": event.received_epoch,
         "fresh": now_epoch - event.received_epoch <= _LINK_FRESH_S,
     }
+
+
+class FirmwareProbeRequest(BaseModel):
+    device: str = Field(min_length=1, max_length=200)
+
+
+class FirmwareUpdateRequest(BaseModel):
+    device: str = Field(min_length=1, max_length=200)
+    file: str = Field(min_length=1, max_length=200)
+    # The board the operator saw when it was recognised; required for a
+    # trap, so a board swapped in between is never written.
+    mac: str | None = None
+    # The operator was told the station cannot tell whether this board is
+    # a trap or the gateway, and confirmed.
+    unknown_ok: bool = False
 
 
 class GatewayPortRequest(BaseModel):
@@ -538,6 +597,69 @@ def trap_label(node_id: int, number: int | None = None) -> str:
     return f"Trampa {number}" if number is not None else f"Trampa {trap_code(node_id)}"
 
 
+def _local_epoch(text: str) -> float:
+    """The station's local time as an operator writes it ("2026-12-07T09:12")."""
+    try:
+        when = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise HTTPException(status_code=422, detail="La fecha no se entiende.") from None
+    return when.timestamp() if when.tzinfo else when.astimezone().timestamp()
+
+
+def _location_json(location: TrapLocation, until: float | None) -> dict[str, Any]:
+    return {
+        "id": location.id,
+        "since": location.since,
+        "until": until,
+        "place": location.place,
+        "lat": location.lat,
+        "lon": location.lon,
+        "alt": location.alt,
+    }
+
+
+class Locator:
+    """Where each trap was at a moment: the newest location that started at
+    or before it. A trap never located answers with its profile's place and
+    no coordinates; a moment before a trap's first location, with nothing."""
+
+    def __init__(self, locations: Iterable[TrapLocation], places: Mapping[int, str | None]):
+        self._by_node: dict[int, list[TrapLocation]] = {}
+        for location in locations:
+            self._by_node.setdefault(location.node_id, []).append(location)
+        for rows in self._by_node.values():
+            rows.sort(key=lambda row: (row.since, row.id))
+        self._starts = {
+            node_id: [row.since for row in rows] for node_id, rows in self._by_node.items()
+        }
+        self._places = places
+
+    def at(
+        self, node_id: int, epoch: float
+    ) -> tuple[str, float | None, float | None, float | None]:
+        rows = self._by_node.get(node_id)
+        if not rows:
+            return (self._places.get(node_id) or "", None, None, None)
+        index = bisect.bisect_right(self._starts[node_id], epoch) - 1
+        if index < 0:
+            return ("", None, None, None)
+        row = rows[index]
+        return (row.place or "", row.lat, row.lon, row.alt)
+
+    def current(self, node_id: int) -> TrapLocation | None:
+        rows = self._by_node.get(node_id)
+        return rows[-1] if rows else None
+
+
+def _locator(store: Store) -> Locator:
+    profiles = store.trap_profiles()
+    return Locator(store.trap_locations(), {n: p.name for n, p in profiles.items()})
+
+
+def _coordinate(value: float | None) -> str:
+    return "" if value is None else f"{value:.6f}"
+
+
 def _trap_names(node_id: int, place: str | None, number: int | None = None) -> dict[str, Any]:
     return {
         "code": trap_code(node_id),
@@ -553,8 +675,6 @@ def finish_test_fires(
     """Second half of a test fire: once the trap reports it is no longer armed,
     send ARM. Caller holds ``registry_lock``."""
     armed: list[int] = []
-    if store is not None and store.traps_paused():
-        return armed
     for trap in registry.traps():
         pending = trap.pending_command
         # A list still in flight does not hold the trap released: the ARM
@@ -583,37 +703,129 @@ def _traps_with_a_latch(store: Store, registry: Registry) -> list[Trap]:
     ]
 
 
-def _pause_one(
-    store: Store | None, registry: Registry, clock: Clock, trap: Trap, at: datetime
+def _all_paused(traps: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether every trap that reports capture mode reports it is paused."""
+    judged = [
+        t for t in traps if t.get("capturing") is not None and t.get("has_latch") is not False
+    ]
+    return bool(judged) and not any(t["capturing"] for t in judged)
+
+
+def station_utc_offset() -> timedelta:
+    """The station computer's offset from UTC (Colombia: -5 h). The traps
+    only know UTC, the operator only local time."""
+    return now().astimezone().utcoffset() or timedelta(0)
+
+
+def wanted_pause_at_utc_min(store: Store | None) -> int | None:
+    """The automatic-pause minute every trap should hold, in UTC, or ``None``
+    when it is off (domain/capture_control.py)."""
+    local = store.auto_pause_local() if store is not None else None
+    if local is None:
+        return None
+    try:
+        minute = parse_local_time(local)
+    except ValueError:
+        return None
+    return local_to_utc_minute(minute, station_utc_offset())
+
+
+def wanted_resume_at_utc_min(store: Store | None) -> int | None:
+    """The minute, in UTC, the station resumes every paused trap, or
+    ``None``: by hand. Only with the automatic pause on, and never at the
+    pause minute itself (domain/capture_control.py)."""
+    pause = wanted_pause_at_utc_min(store)
+    local = store.auto_resume_local() if store is not None else None
+    if pause is None or local is None:
+        return None
+    try:
+        minute = local_to_utc_minute(parse_local_time(local), station_utc_offset())
+    except ValueError:
+        return None
+    return None if minute == pause else minute
+
+
+def _command_capture(
+    store: Store | None,
+    registry: Registry,
+    clock: Clock,
+    *,
+    node_id: int,
+    capture: bool,
+    all_traps: bool = False,
+    expires_at: datetime | None = None,
 ) -> None:
-    trap.rearm_after_test_fire = False
+    """Pause (``False``) or resume (``True``) one trap: stays armed either way
+    (SET_CAPTURE, messages.md 2026-12-07), durably first. ``expires_at``: a
+    resume on schedule, not sent past its pause hour. Caller holds
+    ``registry_lock``."""
+    pause_at = wanted_pause_at_utc_min(store)
+    fields: dict[str, object] = {"capture": capture, "pause_at_utc_min": pause_at}
+    if all_traps:
+        fields["all"] = True
+    if expires_at is not None:
+        fields["schedule"] = True
+        fields["expires_epoch"] = expires_at.timestamp()
     _record_operator_event(
-        store, clock, node_id=trap.node_id, msg_type=OPERATOR_DISARM, fields={"pause": True}
+        store, clock, node_id=node_id, msg_type=OPERATOR_SET_CAPTURE, fields=fields
     )
-    registry.command_disarm(trap.node_id, at=at)
+    registry.command_capture(
+        node_id, capture=capture, pause_at_utc_min=pause_at, expires_at=expires_at
+    )
 
 
-def keep_traps_paused(
+def resume_on_schedule(
     store: Store | None, registry: Registry, clock: Clock, at: datetime
 ) -> list[int]:
-    """While every trap is deactivated, disarm again any trap that connects,
-    comes back in range or arms itself (a trap re-arms on its own at boot and
-    after a release). Caller holds ``registry_lock``."""
-    disarmed: list[int] = []
-    if store is None or not store.traps_paused():
-        return disarmed
+    """Once per capture day, at its resume hour -- or as soon as the station
+    is running within that day -- resume every paused trap, as "Reanudar
+    todas" would. The resume expires at the day's pause hour. Caller holds
+    ``registry_lock``."""
+    pause = wanted_pause_at_utc_min(store)
+    resume = wanted_resume_at_utc_min(store)
+    if store is None or pause is None or resume is None:
+        return []
+    day = capture_day(at, pause_utc_min=pause, resume_utc_min=resume)
+    if day is None or store.auto_resume_done() == day.resume_at.isoformat():
+        return []
+    store.set_auto_resume_done(day.resume_at.isoformat())
+    resumed: list[int] = []
     for trap in _traps_with_a_latch(store, registry):
-        if not trap.is_reachable(at):
+        if trap.capture_supported is False:
             continue
-        pending = trap.pending_command
-        if pending is not None and pending.kind is CommandKind.DISARM:
+        if trap.capturing is True and trap.capture_command is None:
             continue
-        arming = pending is not None and pending.kind is CommandKind.ARM
-        if trap.state is TrapState.IDLE and not arming:
+        _command_capture(
+            store,
+            registry,
+            clock,
+            node_id=trap.node_id,
+            capture=True,
+            all_traps=True,
+            expires_at=day.pause_at,
+        )
+        resumed.append(trap.node_id)
+    if resumed:
+        _LOG.info("resumed %d traps on schedule", len(resumed))
+    return resumed
+
+
+def reconcile_capture_schedule(store: Store | None, registry: Registry, at: datetime) -> list[int]:
+    """Every trap that can pause should hold the station's automatic-pause
+    time. The trap never changes it on its own, so a reachable trap reporting
+    another one is sent the station's (capture left as it is). Never while a
+    capture decision is pending: that one already carries the schedule.
+    Caller holds ``registry_lock``."""
+    wanted = wanted_pause_at_utc_min(store)
+    sent: list[int] = []
+    for trap in registry.traps():
+        if trap.capture_supported is not True or trap.capture_command is not None:
             continue
-        _pause_one(store, registry, clock, trap, at)
-        disarmed.append(trap.node_id)
-    return disarmed
+        if not trap.is_reachable(at) or trap.pause_at_utc_min == wanted:
+            continue
+        registry.command_capture(trap.node_id, capture=None, pause_at_utc_min=wanted)
+        sent.append(trap.node_id)
+    return sent
 
 
 # Resends of one list version before giving it a new number. A trap that keeps
@@ -1000,7 +1212,8 @@ def _run_reconcile_loop(
                 pushed = reconcile_targets(store, registry, clock, now())
                 pushed += finish_test_fires(store, registry, clock, now())
                 pushed += renumber_unconfirmed_lists(store, registry, clock, now())
-                pushed += keep_traps_paused(store, registry, clock, now())
+                pushed += reconcile_capture_schedule(store, registry, now())
+                pushed += resume_on_schedule(store, registry, clock, now())
             if pushed:
                 publish({"type": "traps_changed"})
         except Exception:  # noqa: BLE001 - one bad pass must not end the loop for good
@@ -1031,6 +1244,76 @@ class _HealthReportingGateway(FrameGateway, Protocol):
 
     @property
     def link_state(self) -> LinkState: ...
+
+
+def _firmware_updater(
+    app: FastAPI, store: Store | None, gateway: _HealthReportingGateway | None
+) -> FirmwareUpdater | None:
+    """Firmware updates over USB (adapters/firmware_update.py). Packages and
+    the memory backups live next to the station's own data, so they go with
+    it to another computer and survive an update of the station."""
+    if store is None:
+        return None
+    data = store.path.resolve().parent
+    user_agent = f"cicg-estacion/{__version__}"
+    registry: Registry = app.state.registry
+    registry_lock: threading.Lock = app.state.registry_lock
+
+    def trap_seen(node_id: int) -> tuple[float | None, bool | None]:
+        with registry_lock:
+            try:
+                trap = registry.trap(node_id)
+            except KeyError:
+                return None, None
+            seen = trap.last_seen.timestamp() if trap.last_seen is not None else None
+            return seen, trap.capture_supported
+
+    def known_trap(node_id: int) -> bool:
+        """Heard by radio as a trap, or set up as one (a number, a name)."""
+        if node_id in store.trap_profiles():
+            return True
+        with registry_lock:
+            try:
+                registry.trap(node_id)
+            except KeyError:
+                return False
+            return True
+
+    # Every board this station has updated as its gateway (adapters/
+    # settings.py): kept on disk next to the database, and here for a
+    # station whose settings have nowhere to go.
+    gateway_macs: list[bytes] = []
+    for text in load_settings(app.state.settings_path).gateway_macs:
+        try:
+            gateway_macs.append(fw.parse_mac(text))
+        except fw.FirmwareError:
+            continue
+
+    def remember_gateway(mac: bytes) -> None:
+        if mac in gateway_macs:
+            gateway_macs.remove(mac)
+        gateway_macs.append(mac)
+        try:
+            remember_gateway_mac(app.state.settings_path, fw.mac_text(mac))
+        except OSError:
+            _LOG.warning("could not save the gateway's MAC", exc_info=True)
+
+    return FirmwareUpdater(
+        catalog=FirmwareCatalog(
+            data / "firmware",
+            station_version=__version__,
+            fetch=lambda: updates_adapter.fetch_releases(user_agent, FIRMWARE_RELEASES_URL),
+            download=lambda url, target: updates_adapter.download(url, target, user_agent),
+        ),
+        connect=esptool_connect,
+        backups=data / "respaldos" / "firmware",
+        gateway=gateway if isinstance(gateway, SerialGateway) else None,
+        trap_seen=trap_seen,
+        publish=app.state.broadcaster.publish,
+        known_trap=known_trap,
+        gateway_macs=lambda: tuple(gateway_macs),
+        remember_gateway=remember_gateway,
+    )
 
 
 def create_app(
@@ -1137,6 +1420,7 @@ def create_app(
     app.state.gateway_status = None
     app.state.scheduler_thread = None
     app.state.scheduler_status = None
+    app.state.firmware = _firmware_updater(app, store, gateway)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -1306,50 +1590,164 @@ def create_app(
     # mechanism. That is a hardware gap this route cannot close; what it
     # does not do is overstate it -- see `static/index.html`'s own arm
     # caveat, rendered from `armed_via_remote_command_at` below.
-    def _refuse_while_paused() -> None:
-        store = app.state.store
-        if store is not None and store.traps_paused():
-            raise HTTPException(
-                status_code=409,
-                detail="Las trampas están desactivadas. Actívalas todas desde Inicio.",
-            )
+    def _set_capture_all(capture: bool) -> dict[str, Any]:
+        """Pause or resume every trap that can capture and can be paused. A
+        paused trap stays armed (SET_CAPTURE, messages.md 2026-12-07); a trap
+        whose firmware predates that is listed apart, untouched, since the
+        only way to stop it would be to release it."""
+        store = _require_store()
+        with app.state.registry_lock:
+            traps = _traps_with_a_latch(store, app.state.registry)
+            sent = [t for t in traps if t.capture_supported is not False]
+            for trap in sent:
+                _command_capture(
+                    store,
+                    app.state.registry,
+                    app.state.clock,
+                    node_id=trap.node_id,
+                    capture=capture,
+                    all_traps=True,
+                )
+        app.state.broadcaster.publish({"type": "traps_changed"})
+        return {
+            "paused": not capture,
+            "node_ids": [trap.node_id for trap in sent],
+            "unsupported": [t.node_id for t in traps if t.capture_supported is False],
+        }
 
     @app.post("/api/traps/pause")
     def pause_traps() -> dict[str, Any]:
-        """Deactivate every trap that can capture: each one is disarmed (it
-        stays released, even across a reboot) until "Activar todas". One that
-        connects meanwhile is disarmed too (``keep_traps_paused``)."""
-        store = _require_store()
-        with app.state.registry_lock:
-            store.set_traps_paused(True)
-            traps = _traps_with_a_latch(store, app.state.registry)
-            for trap in traps:
-                _pause_one(store, app.state.registry, app.state.clock, trap, now())
-        app.state.broadcaster.publish({"type": "traps_changed"})
-        return {"paused": True, "node_ids": [trap.node_id for trap in traps]}
+        """Pause every trap: armed, not firing on its list, until resumed."""
+        return _set_capture_all(False)
 
     @app.post("/api/traps/resume")
     def resume_traps() -> dict[str, Any]:
-        """Arm again every trap that can capture."""
+        """Resume every trap: firing on its list again."""
+        return _set_capture_all(True)
+
+    def _trap_or_404(node_id: int) -> Trap:
+        try:
+            trap: Trap = app.state.registry.trap(node_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="unknown trap") from None
+        return trap
+
+    @app.post("/api/traps/{node_id}/capture")
+    def set_capture(node_id: int, on: bool) -> dict[str, Any]:
+        """Pause (``on=false``) or resume (``on=true``) one trap. It stays
+        armed either way; the switch shows the trap's own report."""
+        with app.state.registry_lock:
+            trap = _trap_or_404(node_id)
+            if trap.capture_supported is False:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Esta trampa tiene un firmware anterior: actualízala para poder pausarla.",
+                )
+            _command_capture(
+                app.state.store, app.state.registry, app.state.clock, node_id=node_id, capture=on
+            )
+        app.state.broadcaster.publish({"type": "traps_changed"})
+        return {"node_id": node_id, "capture_pending": "capture" if on else "pause"}
+
+    @app.post("/api/traps/{node_id}/close")
+    def close_trap(node_id: int) -> dict[str, Any]:
+        """Close the trap now, from the app (CLOSE_NOW, messages.md
+        2026-12-07). Answered by a capture marked as manual, or a refusal the
+        trap gives when it is not armed; given up after a minute."""
         store = _require_store()
         with app.state.registry_lock:
-            store.set_traps_paused(False)
-            traps = _traps_with_a_latch(store, app.state.registry)
-            for trap in traps:
-                _record_operator_event(
-                    store,
-                    app.state.clock,
-                    node_id=trap.node_id,
-                    msg_type=OPERATOR_ARM,
-                    fields={"pause": False},
+            trap = _trap_or_404(node_id)
+            if trap.capture_supported is False:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Esta trampa tiene un firmware anterior: actualízala para cerrarla desde aquí.",
                 )
-                app.state.registry.command_arm(trap.node_id, at=now())
+            close_id = store.next_close_id()
+            _record_operator_event(
+                store,
+                app.state.clock,
+                node_id=node_id,
+                msg_type=OPERATOR_CLOSE,
+                fields={"close_id": close_id},
+            )
+            app.state.registry.command_close(node_id, close_id=close_id, at=now())
         app.state.broadcaster.publish({"type": "traps_changed"})
-        return {"paused": False, "node_ids": [trap.node_id for trap in traps]}
+        return {"node_id": node_id, "close_pending": True}
+
+    @app.get("/api/settings/auto-pause")
+    def get_auto_pause() -> dict[str, Any]:
+        store = _require_store()
+        local = store.auto_pause_local()
+        return {
+            "enabled": local is not None,
+            "local_time": local,
+            "utc_min": wanted_pause_at_utc_min(store),
+            "resume_local_time": store.auto_resume_local() if local is not None else None,
+            "resume_utc_min": wanted_resume_at_utc_min(store),
+        }
+
+    @app.put("/api/settings/auto-pause")
+    def put_auto_pause(body: AutoPauseRequest) -> dict[str, Any]:
+        """The hour every trap pauses itself, every day, even with the station
+        off. Sent to each trap at once (capture left as it is); a pending
+        pause or resume carries the new hour instead. With it, optionally,
+        the hour the station resumes them (``resume_on_schedule``)."""
+        store = _require_store()
+        local: str | None = None
+        if body.enabled:
+            if body.local_time is None:
+                raise HTTPException(status_code=422, detail="Falta la hora.")
+            try:
+                local = format_local_time(parse_local_time(body.local_time))
+            except ValueError:
+                raise HTTPException(status_code=422, detail="La hora debe ser HH:MM.") from None
+        resume = store.auto_resume_local()
+        if "resume_local_time" in body.model_fields_set:
+            resume = None
+            if body.resume_local_time is not None:
+                try:
+                    resume = format_local_time(parse_local_time(body.resume_local_time))
+                except ValueError:
+                    raise HTTPException(
+                        status_code=422, detail="La hora de reanudar debe ser HH:MM."
+                    ) from None
+        if local is not None and resume == local:
+            raise HTTPException(
+                status_code=422, detail="La hora de reanudar debe ser distinta de la de pausa."
+            )
+        with app.state.registry_lock:
+            store.set_auto_pause_local(local)
+            store.set_auto_resume_local(resume)
+            # A schedule set in the middle of a capture day starts with the
+            # next one: saving it does not resume anything by itself.
+            pause_min = wanted_pause_at_utc_min(store)
+            resume_min = wanted_resume_at_utc_min(store)
+            if pause_min is not None and resume_min is not None:
+                day = capture_day(now(), pause_utc_min=pause_min, resume_utc_min=resume_min)
+                if day is not None:
+                    store.set_auto_resume_done(day.resume_at.isoformat())
+            wanted = wanted_pause_at_utc_min(store)
+            for trap in app.state.registry.traps():
+                if trap.capture_supported is not True:
+                    continue
+                pending = trap.capture_command
+                if pending is not None:
+                    trap.capture_command = pending.with_schedule(wanted)
+                elif trap.pause_at_utc_min != wanted:
+                    app.state.registry.command_capture(
+                        trap.node_id, capture=None, pause_at_utc_min=wanted
+                    )
+        app.state.broadcaster.publish({"type": "traps_changed"})
+        return {
+            "enabled": local is not None,
+            "local_time": local,
+            "utc_min": wanted,
+            "resume_local_time": resume if local is not None else None,
+            "resume_utc_min": wanted_resume_at_utc_min(store),
+        }
 
     @app.post("/api/traps/{node_id}/arm")
     def arm(node_id: int) -> dict[str, Any]:
-        _refuse_while_paused()
         with app.state.registry_lock:
             _record_operator_event(
                 app.state.store, app.state.clock, node_id=node_id, msg_type=OPERATOR_ARM
@@ -1373,7 +1771,6 @@ def create_app(
         """Release and re-arm, to check the latch: DISARM now, ARM once the
         trap reports it is released (``finish_test_fires``). No capture is
         recorded."""
-        _refuse_while_paused()
         with app.state.registry_lock:
             try:
                 trap = app.state.registry.trap(node_id)
@@ -1473,8 +1870,17 @@ def create_app(
         """
         store = app.state.store
         rows: list[SpecimenRow] = [] if store is None else store.specimens()
+        seen = {} if store is None else store.last_seen_by_trap()
         return {
-            "specimens": [_specimen_to_json(row) for row in rows],
+            "specimens": [
+                {
+                    **_specimen_to_json(row),
+                    # Where each tag was last read, by trap: for "seen in the
+                    # feeders" and "assign to the traps where it was seen".
+                    "seen_at": {str(n): e for n, e in seen.get(row.tag, {}).items()},
+                }
+                for row in rows
+            ],
             "of_interest_count": sum(1 for row in rows if row.of_interest),
             "of_interest_limit": _MAX_TARGET_TAGS,
         }
@@ -1509,12 +1915,11 @@ def create_app(
 
             # pending.md: "dissolves the 81-tag-per-trap ceiling into a
             # selection over a roster" -- dissolves, not removes. One
-            # shared SET_TARGETS still cannot outgrow what the station can
-            # ever budget tokens for in one chunked send (`_MAX_TARGET_TAGS`,
-            # the same bound `TargetsRequest` already enforces per edit).
-            # Checked only when this edit would *add* a new tag to the
-            # wanted set -- turning one off, or editing species/band number,
-            # can never make the list longer.
+            # shared SET_TARGETS still cannot outgrow what a trap can hold
+            # (`_MAX_TARGET_TAGS`, the same bound `TargetsRequest` already
+            # enforces per edit). Checked only when this edit would *add* a
+            # new tag to the wanted set -- turning one off, or editing
+            # species/band number, can never make the list longer.
             if updates.get("of_interest") is True and not existing.of_interest:
                 already_wanted = sum(1 for row in rows if row.of_interest)
                 if already_wanted >= _MAX_TARGET_TAGS:
@@ -1522,8 +1927,8 @@ def create_app(
                         status_code=422,
                         detail=(
                             f"{already_wanted} specimens are already of interest, the most "
-                            f"{_MAX_TARGET_TAGS} this station can ever budget tokens for in one "
-                            "chunked SET_TARGETS send -- unmark one before adding another"
+                            f"{_MAX_TARGET_TAGS} a trap can hold -- unmark one before adding "
+                            "another"
                         ),
                     )
 
@@ -1556,7 +1961,10 @@ def create_app(
         rows = store.specimens()
         listed = {row.tag for row in rows}
         new = [change for tag, change in changes.items() if tag not in listed]
-        known_traps = {trap.node_id for trap in app.state.registry.traps()}
+        known = app.state.registry.traps()
+        known_traps = {trap.node_id for trap in known}
+        # A trap still on firmware from before 2026-12-07 takes 130 at most.
+        legacy = {trap.node_id for trap in known if trap.capture_supported is False}
         named = known_traps | {n for c in changes.values() for n in c.node_ids}
         # None stands for a trap that connects later.
         traps: list[int | None] = [*sorted(named), None]
@@ -1570,18 +1978,22 @@ def create_app(
                 else:
                     count += row.of_interest or node_id in row.trap_ids
             count += sum(1 for change in new if change.all_traps or node_id in change.node_ids)
-            if count > _MAX_TARGET_TAGS:
+            limit = LEGACY_MAX_TARGET_TAGS if node_id in legacy else _MAX_TARGET_TAGS
+            if count > limit:
                 which = (
                     "una trampa nueva"
                     if node_id is None
                     else "la " + trap_label(node_id, numbers.get(node_id))
                 )
+                admits = (
+                    f"con su firmware anterior admite hasta {limit}; actualízala para llegar "
+                    f"a {_MAX_TARGET_TAGS}"
+                    if node_id in legacy
+                    else f"una trampa admite hasta {limit}"
+                )
                 raise HTTPException(
                     status_code=422,
-                    detail=(
-                        f"Así {which} quedaría con {count} tags de interés; "
-                        f"una trampa admite hasta {_MAX_TARGET_TAGS}."
-                    ),
+                    detail=f"Así {which} quedaría con {count} tags de interés; {admits}.",
                 )
 
     @app.get("/api/overview")
@@ -1608,10 +2020,12 @@ def create_app(
             visits_by_node[visit.node_id] = visits_by_node.get(visit.node_id, 0) + 1
         profiles = store.trap_profiles()
         specimens = {row.tag: row for row in store.specimens()}
+        locator = _locator(store)
 
         for trap in traps:
             node_id = trap["node_id"]
             profile = profiles.get(node_id)
+            current_location = locator.current(node_id)
             heartbeat = store.latest(node_id, payloads.HEARTBEAT)
             clock_epoch = heartbeat.fields.get("clock_epoch") if heartbeat else None
             wanted = store.wanted_tags_for(node_id)
@@ -1631,6 +2045,21 @@ def create_app(
                     else None
                 ),
                 visits_today=visits_by_node.get(node_id, 0),
+                location=(_location_json(current_location, None) if current_location else None),
+                # Firmware from before 2026-12-07 takes 130 tags, newer 832.
+                list_limit=(
+                    LEGACY_MAX_TARGET_TAGS
+                    if trap.get("capture_supported") is False
+                    else _MAX_TARGET_TAGS
+                ),
+                # The trap's own schedule, in the station's local time.
+                pause_at_local=(
+                    format_local_time(
+                        utc_to_local_minute(trap["pause_at_utc_min"], station_utc_offset())
+                    )
+                    if trap["pause_at_utc_min"] is not None
+                    else None
+                ),
                 calibration=_calibration_view(store, node_id),
                 link=_link_view(store, node_id, now().timestamp()),
                 wanted=[
@@ -1667,7 +2096,13 @@ def create_app(
                 }
             ),
             "captures_today": sum(1 for c in store.captures() if c.epoch >= today),
-            "paused": store.traps_paused(),
+            # Every trap that can pause reports it is paused (it says so in
+            # its own heartbeat); False with none to judge.
+            "paused": _all_paused(traps),
+            "auto_pause_local": store.auto_pause_local(),
+            "auto_resume_local": (
+                store.auto_resume_local() if store.auto_pause_local() is not None else None
+            ),
         }
 
     @app.patch("/api/traps/{node_id}/profile")
@@ -1688,6 +2123,116 @@ def create_app(
             ) from None
         app.state.broadcaster.publish({"type": "traps_changed"})
         return {"node_id": node_id, **updates}
+
+    # --- Where each trap is (trap_location, SCHEMA_VERSION 10) --------------
+
+    def _sync_place(store: Store, node_id: int) -> None:
+        """The trap's name says where it is now: "Trampa 4 · Caseta exterior"."""
+        rows = store.trap_locations(node_id)
+        store.update_trap_profile(node_id, {"name": rows[-1].place if rows else None})
+
+    def _first_epoch(store: Store, node_id: int) -> float:
+        """Since when a trap's first location holds: its first message."""
+        first = store.first_received_epoch(node_id)
+        return first if first is not None else now().timestamp()
+
+    def _checked_coordinates(body: LocationRequest) -> None:
+        if (body.lat is None) != (body.lon is None):
+            raise HTTPException(
+                status_code=422, detail="Faltan la latitud o la longitud: van las dos."
+            )
+
+    @app.get("/api/traps/{node_id}/locations")
+    def trap_locations(node_id: int) -> dict[str, Any]:
+        """Where the trap has been, newest first, with the visits it had in
+        each place."""
+        store = _require_store()
+        rows = store.trap_locations(node_id)
+        starts = [row.since for row in rows]
+        visits = [0] * len(rows)
+        if rows:
+            reads = [
+                e for e in store.reads_between(since_epoch=rows[0].since) if e.node_id == node_id
+            ]
+            for visit in group_visits(_readings(reads)):
+                index = bisect.bisect_right(starts, visit.start) - 1
+                if index >= 0:
+                    visits[index] += 1
+        located = [
+            {
+                **_location_json(row, rows[i + 1].since if i + 1 < len(rows) else None),
+                "visits": visits[i],
+            }
+            for i, row in enumerate(rows)
+        ]
+        return {"locations": located[::-1]}
+
+    @app.put("/api/traps/{node_id}/location")
+    def correct_trap_location(node_id: int, body: LocationRequest) -> dict[str, Any]:
+        """The "Corregir" button: fixes where the trap is now, without
+        starting a new place. A trap with no location yet gets its first, from its first
+        message on."""
+        store = _require_store()
+        _checked_coordinates(body)
+        fields = body.model_dump(include={"place", "lat", "lon", "alt"})
+        rows = store.trap_locations(node_id)
+        if rows:
+            store.update_trap_location(rows[-1].id, fields)
+        else:
+            store.add_trap_location(node_id, _first_epoch(store, node_id), **fields)
+        _sync_place(store, node_id)
+        app.state.broadcaster.publish({"type": "traps_changed"})
+        return trap_locations(node_id)
+
+    @app.post("/api/traps/{node_id}/locations")
+    def move_trap(node_id: int, body: LocationRequest) -> dict[str, Any]:
+        """The "Mover la trampa" button: the place it was ends and a new one
+        starts at ``since`` (now when not given)."""
+        store = _require_store()
+        _checked_coordinates(body)
+        since = _local_epoch(body.since) if body.since else now().timestamp()
+        rows = store.trap_locations(node_id)
+        if rows and since <= rows[-1].since:
+            raise HTTPException(
+                status_code=422,
+                detail="La fecha tiene que ser después de la llegada al lugar donde está ahora.",
+            )
+        if since > now().timestamp() + 300:
+            raise HTTPException(status_code=422, detail="La fecha no puede ser futura.")
+        store.add_trap_location(
+            node_id, since, **body.model_dump(include={"place", "lat", "lon", "alt"})
+        )
+        _sync_place(store, node_id)
+        app.state.broadcaster.publish({"type": "traps_changed"})
+        return trap_locations(node_id)
+
+    @app.patch("/api/traps/{node_id}/locations/{location_id}")
+    def edit_trap_location(node_id: int, location_id: int, body: LocationRequest) -> dict[str, Any]:
+        """Fix a past location: its place, coordinates or when it started,
+        always between the location before it and the one after."""
+        store = _require_store()
+        _checked_coordinates(body)
+        rows = store.trap_locations(node_id)
+        index = next((i for i, row in enumerate(rows) if row.id == location_id), None)
+        if index is None:
+            raise HTTPException(status_code=404, detail="Esa ubicación no es de esta trampa.")
+        fields: dict[str, object] = body.model_dump(
+            include={"place", "lat", "lon", "alt"}, exclude_unset=True
+        )
+        if body.since:
+            since = _local_epoch(body.since)
+            after = rows[index - 1].since if index > 0 else None
+            before = rows[index + 1].since if index + 1 < len(rows) else None
+            if (after is not None and since <= after) or (before is not None and since >= before):
+                raise HTTPException(
+                    status_code=422,
+                    detail="La fecha tiene que quedar entre la ubicación anterior y la siguiente.",
+                )
+            fields["since"] = since
+        store.update_trap_location(location_id, fields)
+        _sync_place(store, node_id)
+        app.state.broadcaster.publish({"type": "traps_changed"})
+        return trap_locations(node_id)
 
     # msg_ids for CALIBRATE, echoed back in CALIBRATION. Random start: an
     # answer to the previous run's msg_id is also refused by its age.
@@ -2061,8 +2606,8 @@ def create_app(
         store = _require_store()
         specimens = {row.tag: row for row in store.specimens()}
         profiles = store.trap_profiles()
-        places = {node_id: p.name or "" for node_id, p in profiles.items()}
         numbers = {node_id: p.number for node_id, p in profiles.items()}
+        locator = _locator(store)
 
         def rows() -> Iterable[Sequence[object]]:
             for event in store.reads_between():
@@ -2071,13 +2616,17 @@ def create_app(
                 row = specimens.get(event.tag)
                 known = row is not None and row.registered
                 epoch = event.node_epoch if event.node_epoch is not None else event.received_epoch
+                place, lat, lon, alt = locator.at(event.node_id, epoch)
                 yield (
                     _local_iso(epoch),
                     _utc_iso(epoch),
                     "si" if event.node_epoch is not None else "no",
                     trap_code(event.node_id),
                     numbers.get(event.node_id) or "",
-                    places.get(event.node_id, ""),
+                    place,
+                    _coordinate(lat),
+                    _coordinate(lon),
+                    "" if alt is None else round(alt),
                     to_biomark(event.tag),
                     event.tag.hex().upper(),
                     "registrado" if known else "lectura desconocida",
@@ -2100,6 +2649,9 @@ def create_app(
                 "trampa",
                 "numero_trampa",
                 "lugar",
+                "latitud",
+                "longitud",
+                "altitud_m",
                 "biomark",
                 "tag_hex",
                 "clasificacion",
@@ -2119,13 +2671,14 @@ def create_app(
         store = _require_store()
         specimens = {row.tag: row for row in store.specimens()}
         profiles = store.trap_profiles()
-        places = {node_id: p.name or "" for node_id, p in profiles.items()}
         numbers = {node_id: p.number for node_id, p in profiles.items()}
+        locator = _locator(store)
 
         def rows() -> Iterable[Sequence[object]]:
             for visit in group_visits(_readings(store.reads_between())):
                 row = specimens.get(visit.tag)
                 known = row is not None and row.registered
+                place, lat, lon, alt = locator.at(visit.node_id, visit.start)
                 yield (
                     _local_iso(visit.start),
                     round(visit.duration, 1),
@@ -2133,7 +2686,10 @@ def create_app(
                     "si" if visit.clock_trusted else "no",
                     trap_code(visit.node_id),
                     numbers.get(visit.node_id) or "",
-                    places.get(visit.node_id, ""),
+                    place,
+                    _coordinate(lat),
+                    _coordinate(lon),
+                    "" if alt is None else round(alt),
                     to_biomark(visit.tag),
                     "registrado" if known else "lectura desconocida",
                     (row.species or "") if row and known else "",
@@ -2152,6 +2708,9 @@ def create_app(
                 "trampa",
                 "numero_trampa",
                 "lugar",
+                "latitud",
+                "longitud",
+                "altitud_m",
                 "biomark",
                 "clasificacion",
                 "especie",
@@ -2237,13 +2796,107 @@ def create_app(
             raise HTTPException(status_code=422, detail="Elige un puerto.")
         gateway.reconfigure(device_config_for(device))
         try:
-            save_settings(app.state.settings_path, StationSettings(serial_device=device))
+            update_settings(app.state.settings_path, serial_device=device)
         except OSError as exc:
             raise HTTPException(
                 status_code=500, detail=f"Se usa el puerto, pero no se pudo guardar: {exc}"
             ) from exc
         app.state.broadcaster.publish({"type": "traps_changed"})
         return _gateway_json(gateway)
+
+    # --- firmware over USB (adapters/firmware_update.py) -------------------------
+
+    def _firmware() -> FirmwareUpdater:
+        updater: FirmwareUpdater | None = app.state.firmware
+        if updater is None:
+            raise HTTPException(status_code=503, detail="La estación arrancó sin base de datos.")
+        return updater
+
+    def _firmware_view(updater: FirmwareUpdater, catalog: dict[str, Any]) -> dict[str, Any]:
+        gateway, known = updater.gateway_port()
+        return {
+            **catalog,
+            "job": updater.job_view(),
+            "gateway_device": gateway,
+            "gateway_known": known,
+        }
+
+    @app.get("/api/firmware")
+    def firmware_overview() -> dict[str, Any]:
+        """The firmware the station can install, and the update under way."""
+        updater = _firmware()
+        return _firmware_view(updater, updater.catalog.view())
+
+    @app.post("/api/firmware/check")
+    async def firmware_check() -> dict[str, Any]:
+        """Look at GitHub now for newer firmware (and download it)."""
+        updater = _firmware()
+        catalog = await asyncio.to_thread(updater.catalog.check)
+        return _firmware_view(updater, catalog)
+
+    @app.post("/api/firmware/upload")
+    async def firmware_upload(request: Request) -> dict[str, Any]:
+        """A firmware .zip the operator picked, as the raw request body."""
+        updater = _firmware()
+        data = await request.body()
+        try:
+            await asyncio.to_thread(updater.catalog.add_file, data)
+        except fw.FirmwareError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _firmware_view(updater, updater.catalog.view())
+
+    @app.get("/api/firmware/ports")
+    def firmware_ports() -> dict[str, Any]:
+        return _firmware().ports()
+
+    def _board_trap(node_id: int) -> dict[str, Any] | None:
+        store = app.state.store
+        profile = store.trap_profiles().get(node_id) if store is not None else None
+        with app.state.registry_lock:
+            try:
+                trap = app.state.registry.trap(node_id)
+            except KeyError:
+                trap = None
+        if profile is None and trap is None:
+            return None
+        return {
+            "node_id": node_id,
+            "number": profile.number if profile else None,
+            "name": profile.name if profile else None,
+            "capture_supported": trap.capture_supported if trap else None,
+        }
+
+    @app.post("/api/firmware/probe")
+    async def firmware_probe(body: FirmwareProbeRequest) -> dict[str, Any]:
+        """Who is plugged in on this port: resets it into its bootloader,
+        reads its MAC, partition table and firmware, and restarts it."""
+        updater = _firmware()
+        try:
+            board = await asyncio.to_thread(updater.probe, body.device)
+        except fw.FirmwareError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except FlasherError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        view = board.view()
+        view["trap"] = _board_trap(board.node_id)
+        return view
+
+    @app.post("/api/firmware/update", status_code=202)
+    def firmware_update(body: FirmwareUpdateRequest) -> dict[str, Any]:
+        """Start writing a firmware: one at a time, followed on /api/firmware/job."""
+        updater = _firmware()
+        try:
+            mac = fw.parse_mac(body.mac) if body.mac else None
+            job = updater.start(
+                device=body.device, file=body.file, expect_mac=mac, unknown_ok=body.unknown_ok
+            )
+        except fw.FirmwareError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return job.view()
+
+    @app.get("/api/firmware/job")
+    def firmware_job() -> dict[str, Any] | None:
+        return _firmware().job_view()
 
     def _backup_root(store: Store) -> Path:
         return store.path.resolve().parent / "respaldos"

@@ -32,13 +32,14 @@ from feeder_station.domain import frames, payloads
 from feeder_station.domain.events import (
     StationEvent,
     UninterpretableFrame,
+    fault_detail_text,
     interpret,
     interpret_reads,
     tags_from_fields,
 )
 from feeder_station.domain.frames import FLAG_ACK_REQUIRED, Frame, FrameError
 from feeder_station.domain.payloads import PayloadError
-from feeder_station.domain.traps import Registry
+from feeder_station.domain.traps import Registry, capture_report_from_fields
 
 
 class EventStore(Protocol):
@@ -170,9 +171,7 @@ def ingest_frame(
             # other write in this step already has (see
             # `_apply_targets_chunk`'s own docstring).
             targets_version, tags = completed_targets
-            store.record_reported_targets(
-                event.node_id, targets_version=targets_version, tags=tags
-            )
+            store.record_reported_targets(event.node_id, targets_version=targets_version, tags=tags)
 
     # Step 9: SSE publish. Best-effort — see the module docstring. Once per
     # frame, not once per event: a 17-read batch is one thing that changed,
@@ -206,7 +205,13 @@ def _apply_to_registry(
         # `fields` reads, since this dict is JSON round-tripped through the
         # store and nothing here re-proves it is still an int.
         code = event.fields.get("code")
-        registry.fault(event.node_id, at=at, code=code if isinstance(code, int) else None)
+        detail = event.fields.get("detail")
+        registry.fault(
+            event.node_id,
+            at=at,
+            code=code if isinstance(code, int) else None,
+            detail=fault_detail_text(detail),
+        )
     elif event.msg_type == payloads.TARGETS:
         return _apply_targets_chunk(registry, event)
     # HELLO, VISIT and a node's own ACK carry nothing this slice's registry
@@ -264,7 +269,8 @@ def _apply_captured(registry: Registry, event: StationEvent, at: datetime) -> No
     mirrors :func:`_apply_heartbeat`'s own defensive check; ``decode_captured``
     already validates ``state_after`` into range, so it should not trigger.
     """
-    if event.tag is None:
+    manual = event.fields.get("cause") == payloads.CAUSE_MANUAL
+    if event.tag is None and not manual:
         return
     state_after = event.fields.get("state_after")
     if not isinstance(state_after, int):
@@ -274,6 +280,7 @@ def _apply_captured(registry: Registry, event: StationEvent, at: datetime) -> No
         tag=event.tag,
         state=trap_state_from_wire(state_after),
         at=at,
+        manual=manual,
     )
 
 
@@ -289,4 +296,5 @@ def _apply_heartbeat(registry: Registry, event: StationEvent, at: datetime) -> N
         at=at,
         battery_mv=battery_mv if isinstance(battery_mv, int) else None,
         targets_version=targets_version if isinstance(targets_version, int) else None,
+        capture=capture_report_from_fields(event.fields),
     )

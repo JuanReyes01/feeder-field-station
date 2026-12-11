@@ -10,9 +10,12 @@ from feeder_station.domain.events import (
     OPERATOR_ARM,
     OPERATOR_CANCEL_COMMAND,
     OPERATOR_CAPTURE_ACKNOWLEDGED,
+    OPERATOR_CLOSE,
     OPERATOR_DISARM,
+    OPERATOR_SET_CAPTURE,
     OPERATOR_SET_TARGETS,
     STATION_TIME_SYNC_WITHHELD,
+    fault_detail_text,
 )
 
 KIND_MSG_TYPES: dict[str, tuple[int, ...]] = {
@@ -23,6 +26,8 @@ KIND_MSG_TYPES: dict[str, tuple[int, ...]] = {
         OPERATOR_DISARM,
         OPERATOR_SET_TARGETS,
         OPERATOR_CANCEL_COMMAND,
+        OPERATOR_SET_CAPTURE,
+        OPERATOR_CLOSE,
         payloads.TARGETS,
         payloads.CALIBRATION,
     ),
@@ -44,6 +49,7 @@ _FAULT_TEXT = {
     8: "El armado expiró",
     9: "No se pudo verificar la expiración del armado",
     10: "Se reinició mientras armaba: revisa la alimentación del servo",
+    11: "No se cerró: la trampa no estaba armada",
 }
 
 
@@ -116,8 +122,8 @@ def _link_entry(fields: Mapping[str, object]) -> LogEntry | None:
 def _fault_text(fields: Mapping[str, object]) -> str:
     code = fields.get("code")
     base = _FAULT_TEXT.get(code, f"Fallo {code}") if isinstance(code, int) else "Fallo"
-    detail = fields.get("detail")
-    return f"{base}: {detail}" if isinstance(detail, str) and detail else base
+    detail = fault_detail_text(fields.get("detail"))
+    return f"{base}: {detail}" if detail else base
 
 
 def describe(msg_type: int, fields: Mapping[str, object], who: str) -> LogEntry | None:
@@ -125,6 +131,9 @@ def describe(msg_type: int, fields: Mapping[str, object], who: str) -> LogEntry 
     if msg_type == payloads.READS:
         return LogEntry("reads", f"Lectura de {who}")
     if msg_type == payloads.CAPTURED:
+        if fields.get("cause") == payloads.CAUSE_MANUAL:
+            text = "Cerrada desde la app"
+            return LogEntry("captures", f"{text}, con {who} en la antena" if who else text)
         return LogEntry("captures", f"Se soltó por {who}")
     if msg_type == OPERATOR_CAPTURE_ACKNOWLEDGED:
         result = fields.get("result")
@@ -148,6 +157,14 @@ def describe(msg_type: int, fields: Mapping[str, object], who: str) -> LogEntry 
         if fields.get("pause"):
             return LogEntry("commands", "Trampas desactivadas: desarmar enviado")
         return LogEntry("commands", "Desarmar para mantenimiento: enviado")
+    if msg_type == OPERATOR_SET_CAPTURE:
+        capture = fields.get("capture")
+        if fields.get("schedule"):
+            return LogEntry("commands", "Reanudar por horario: enviado")
+        text = "Reanudar captura: enviado" if capture else "Pausar captura: enviado"
+        return LogEntry("commands", text + (" a todas" if fields.get("all") else ""))
+    if msg_type == OPERATOR_CLOSE:
+        return LogEntry("commands", "Cerrar la trampa: enviado")
     if msg_type == OPERATOR_CANCEL_COMMAND:
         return LogEntry("commands", "Comando cancelado")
     if msg_type == OPERATOR_SET_TARGETS:

@@ -28,17 +28,23 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from feeder_station.domain import payloads
+from feeder_station.domain.capture_control import (
+    DEFAULT_AUTO_PAUSE_LOCAL,
+    FAULT_ARM_REFUSED,
+    FAULT_CLOSE_NOT_ARMED,
+)
 from feeder_station.domain.commands import Command, CommandKind, ReportedState
 from feeder_station.domain.events import (
     OPERATOR_ARM,
     OPERATOR_CANCEL_COMMAND,
     OPERATOR_CAPTURE_ACKNOWLEDGED,
     OPERATOR_DISARM,
+    OPERATOR_SET_CAPTURE,
     OPERATOR_SET_TARGETS,
     StationEvent,
     tags_from_fields,
 )
-from feeder_station.domain.traps import Registry, TrapState
+from feeder_station.domain.traps import Registry, TrapState, capture_report_from_fields
 
 # DD6: a count-bounded per-node window, never a time window — dedup must not
 # depend on the one thing S12 says the station may not trust: the clock.
@@ -81,7 +87,7 @@ def _boot_count_is_newer(candidate: int, stored: int) -> bool:
     return 0 < forward_distance < _BOOT_COUNT_MODULUS // 2
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +192,22 @@ CREATE TABLE IF NOT EXISTS trap_profile (
     has_latch  INTEGER,
     setup_done INTEGER NOT NULL DEFAULT 0
 );
+
+-- SCHEMA_VERSION 10: where each trap has been, and since when. A row holds
+-- from `since` until the next row of the same trap; the newest is where it is
+-- now. Coordinates are decimal degrees (WGS84, what a phone's GPS gives),
+-- altitude metres above sea level; any of them may be unknown. Exports put
+-- each read and visit at the place the trap was in that day, not today's.
+CREATE TABLE IF NOT EXISTS trap_location (
+    id      INTEGER PRIMARY KEY,
+    node_id INTEGER NOT NULL,
+    since   REAL NOT NULL,
+    place   TEXT,
+    lat     REAL,
+    lon     REAL,
+    alt     REAL
+);
+CREATE INDEX IF NOT EXISTS trap_location_by_node ON trap_location(node_id, since);
 
 -- "Analysis shapes should be views, not tables" (pending.md): `times_seen`/
 -- `last_seen` must never be columns on `specimen` itself -- a stored count
@@ -335,6 +357,23 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS trap_profile_number ON trap_profile (number)"
         )
+    if previous_version < 10:
+        # The place an operator already wrote for a trap becomes its first
+        # location, from the trap's first message on, without coordinates.
+        # Only for a trap with no location yet: this may run again after an
+        # older station wrote its lower version back.
+        conn.execute(
+            """
+            INSERT INTO trap_location (node_id, since, place)
+            SELECT p.node_id,
+                   COALESCE((SELECT MIN(e.received_epoch) FROM event e
+                              WHERE e.node_id = p.node_id), 0),
+                   p.name
+              FROM trap_profile p
+             WHERE p.name IS NOT NULL AND TRIM(p.name) != ''
+               AND NOT EXISTS (SELECT 1 FROM trap_location l WHERE l.node_id = p.node_id)
+            """
+        )
 
     conn.execute(
         """
@@ -450,6 +489,24 @@ class TrapProfile:
     has_latch: bool | None = None
     setup_done: bool = False
     number: int | None = None
+
+
+@dataclass(frozen=True)
+class TrapLocation:
+    """Where a trap was from ``since`` until the next location of the same
+    trap (SCHEMA_VERSION 10)."""
+
+    id: int
+    node_id: int
+    since: float
+    place: str | None = None
+    lat: float | None = None
+    lon: float | None = None
+    alt: float | None = None
+
+
+# The fields of a location an operator may edit.
+_LOCATION_FIELDS = ("since", "place", "lat", "lon", "alt")
 
 
 # The only fields an operator may edit on a specimen (pending.md: "keep the
@@ -1150,6 +1207,77 @@ class Store:
             for node_id, name, has_latch, setup_done, number in rows
         }
 
+    def trap_locations(self, node_id: int | None = None) -> list[TrapLocation]:
+        """Every location of one trap (or of all), oldest first per trap."""
+        query = "SELECT id, node_id, since, place, lat, lon, alt FROM trap_location"
+        params: tuple[object, ...] = ()
+        if node_id is not None:
+            query += " WHERE node_id = ?"
+            params = (node_id,)
+        rows = self._conn.execute(query + " ORDER BY node_id, since, id", params).fetchall()
+        return [TrapLocation(*row) for row in rows]
+
+    def add_trap_location(
+        self,
+        node_id: int,
+        since: float,
+        *,
+        place: str | None = None,
+        lat: float | None = None,
+        lon: float | None = None,
+        alt: float | None = None,
+    ) -> int:
+        """A new location from ``since`` on; the one before ends there."""
+        cursor = self._conn.execute(
+            "INSERT INTO trap_location (node_id, since, place, lat, lon, alt) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (node_id, since, place, lat, lon, alt),
+        )
+        return int(cursor.lastrowid or 0)
+
+    def update_trap_location(self, location_id: int, fields: Mapping[str, object]) -> bool:
+        """Correct a location in place. False when there is no such row."""
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            found = conn.execute(
+                "SELECT 1 FROM trap_location WHERE id = ?", (location_id,)
+            ).fetchone()
+            if found is not None:
+                for key in _LOCATION_FIELDS:
+                    if key in fields:
+                        conn.execute(
+                            f"UPDATE trap_location SET {key} = ? WHERE id = ?",
+                            (fields[key], location_id),
+                        )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        return found is not None
+
+    def first_received_epoch(self, node_id: int) -> float | None:
+        """When the station first heard from this trap."""
+        row = self._conn.execute(
+            "SELECT MIN(received_epoch) FROM event WHERE node_id = ?", (node_id,)
+        ).fetchone()
+        return float(row[0]) if row and row[0] is not None else None
+
+    def last_seen_by_trap(self) -> dict[bytes, dict[int, float]]:
+        """When each tag was last read at each trap, by the station's clock
+        (the same messages and clock ``specimen_activity`` counts)."""
+        seen: dict[bytes, dict[int, float]] = {}
+        for tag, node_id, last in self._conn.execute(
+            f"""
+            SELECT tag, node_id, MAX(received_epoch)
+              FROM event
+             WHERE tag IS NOT NULL AND msg_type IN ({payloads.READS}, {payloads.CAPTURED})
+             GROUP BY tag, node_id
+            """
+        ):
+            seen.setdefault(bytes(tag), {})[int(node_id)] = float(last)
+        return seen
+
     def traps_paused(self) -> bool:
         """Whether the operator deactivated every trap at once ("Desactivar
         todas"). Kept here so it survives a restart of the station."""
@@ -1164,6 +1292,70 @@ class Store:
             """,
             ("1" if paused else "0",),
         )
+
+    def auto_pause_local(self) -> str | None:
+        """The hour every trap pauses itself at, station-local "HH:MM", or
+        ``None`` when the automatic pause is off. The CICG's 17:00 until
+        someone changes it (domain/capture_control.py)."""
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'auto_pause_local'").fetchone()
+        if row is None:
+            return DEFAULT_AUTO_PAUSE_LOCAL
+        return row[0] or None
+
+    def set_auto_pause_local(self, value: str | None) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO meta (key, value) VALUES ('auto_pause_local', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (value or "",),
+        )
+
+    def auto_resume_local(self) -> str | None:
+        """The hour the station resumes every paused trap, station-local
+        "HH:MM", or ``None`` (the default): resuming is by hand. Only with
+        the automatic pause on (domain/capture_control.py)."""
+        row = self._conn.execute(
+            "SELECT value FROM meta WHERE key = 'auto_resume_local'"
+        ).fetchone()
+        return (row[0] or None) if row is not None else None
+
+    def set_auto_resume_local(self, value: str | None) -> None:
+        self._set_meta("auto_resume_local", value or "")
+
+    def auto_resume_done(self) -> str | None:
+        """The capture day the station last resumed the traps for, as its
+        resume instant in UTC ISO 8601: once a day, even across restarts."""
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'auto_resume_done'").fetchone()
+        return (row[0] or None) if row is not None else None
+
+    def set_auto_resume_done(self, value: str) -> None:
+        self._set_meta("auto_resume_done", value)
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO meta (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+    def next_close_id(self) -> int:
+        """A fresh CLOSE_NOW id, 1-65535 and never the one before it: the trap
+        answers a repeat of its last id without closing again."""
+        with self._conn:
+            row = self._conn.execute("SELECT value FROM meta WHERE key = 'close_id'").fetchone()
+            last = int(row[0]) if row is not None and str(row[0]).isdigit() else 0
+            close_id = last % 0xFFFF + 1
+            self._conn.execute(
+                """
+                INSERT INTO meta (key, value) VALUES ('close_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (str(close_id),),
+            )
+        return close_id
 
     def record_import(self, summary: Mapping[str, object]) -> None:
         """What the last list import brought, for the Estación page."""
@@ -1720,6 +1912,12 @@ class Store:
                 logger.exception("rehydrate: skipping an unreadable row for node %s", node_id)
                 self.rehydration_errors += 1
 
+            try:
+                self._rehydrate_capture_command(node_id, registry)
+            except Exception:  # CRITICAL A, see docstring above -- deliberately broad.
+                logger.exception("rehydrate: skipping an unreadable row for node %s", node_id)
+                self.rehydration_errors += 1
+
     def _known_node_ids(self) -> list[int]:
         """CRITICAL 6 (sdd-verify field-station-p4 batch 2): `node_cursor`
         alone only ever holds node-sourced rows (:meth:`append`'s own
@@ -1785,6 +1983,43 @@ class Store:
         row = self._conn.execute("SELECT COUNT(DISTINCT node_id) FROM event").fetchone()
         return int(row[0])
 
+    def _rehydrate_capture_command(self, node_id: int, registry: Registry) -> None:
+        """An operator's last pause/resume, still pending if no HEARTBEAT
+        since it ever showed it applied. Checked against every heartbeat
+        after it, not only the newest: a trap that resumed and then paused
+        itself on schedule did apply the resume, and must not be resumed
+        again by a station restart."""
+        command = self.latest(node_id, OPERATOR_SET_CAPTURE)
+        if command is None:
+            return
+        capture = command.fields.get("capture")
+        if not isinstance(capture, bool):
+            _unreadable("OPERATOR_SET_CAPTURE capture", capture)
+        pause_at = command.fields.get("pause_at_utc_min")
+        if pause_at is not None and not isinstance(pause_at, int):
+            _unreadable("OPERATOR_SET_CAPTURE pause_at_utc_min", pause_at)
+        # A resume on schedule stops at its pause hour; the sender drops it
+        # past that (domain/capture_control.py).
+        expires = command.fields.get("expires_epoch")
+        if expires is not None and not isinstance(expires, int | float):
+            _unreadable("OPERATOR_SET_CAPTURE expires_epoch", expires)
+        applied = self._conn.execute(
+            """
+            SELECT 1 FROM event
+             WHERE node_id = ? AND msg_type = ? AND seq > ?
+               AND json_extract(fields, '$.capturing') = ?
+             LIMIT 1
+            """,
+            (node_id, payloads.HEARTBEAT, command.seq, 1 if capture else 0),
+        ).fetchone()
+        if applied is None:
+            registry.command_capture(
+                node_id,
+                capture=capture,
+                pause_at_utc_min=pause_at,
+                expires_at=datetime.fromtimestamp(expires, UTC) if expires is not None else None,
+            )
+
     def _rehydrate_heartbeat(self, node_id: int, registry: Registry) -> _ReportedFact | None:
         """One row, one atomic attempt: the state candidate (step (a)) is
         computed first and may raise on an out-of-range byte
@@ -1839,6 +2074,9 @@ class Store:
         registry.restore_heartbeat_fields(
             node_id, battery_mv=battery_mv, targets_version=targets_version
         )
+        # Capture mode (messages.md, 2026-12-07): absent from a row a trap
+        # built before then sent, which reads as "cannot pause".
+        registry.restore_capture_report(node_id, capture_report_from_fields(heartbeat.fields))
         return fact
 
     def _rehydrate_capture(self, node_id: int, registry: Registry) -> _ReportedFact | None:
@@ -1862,12 +2100,14 @@ class Store:
         captured = self.latest(node_id, payloads.CAPTURED)
         if captured is None:
             return None  # no CAPTURED row at all -- an honest "no fact", not corruption
-        if captured.tag is None:
-            # WARNING 1 (verify-report-batch2c.md, case D): `decode_captured`
-            # always requires a tag, so a stored CAPTURED row with `tag`
-            # NULL is a corruption shape the wire decoder could never
-            # itself produce -- the same "not readable" as a wrong-typed
-            # `state_after` below, not a legitimate absence.
+        manual = captured.fields.get("cause") == payloads.CAUSE_MANUAL
+        if captured.tag is None and not manual:
+            # WARNING 1 (verify-report-batch2c.md, case D): a list fire always
+            # carries a tag, so a stored one with `tag` NULL is a corruption
+            # shape the wire decoder could never itself produce -- the same
+            # "not readable" as a wrong-typed `state_after` below. A manual
+            # close (CLOSE_NOW, 2026-12-07) with nobody at the antenna is the
+            # one CAPTURED legitimately stored without a tag.
             _unreadable("CAPTURED tag", captured.tag)
 
         acknowledged = self.latest(node_id, OPERATOR_CAPTURE_ACKNOWLEDGED)
@@ -1876,6 +2116,7 @@ class Store:
                 node_id=node_id,
                 tag=captured.tag,
                 at=_epoch_to_datetime(captured.received_epoch),
+                manual=manual,
             )
 
         state_after = captured.fields.get("state_after")
@@ -1899,6 +2140,10 @@ class Store:
         """
         fault = self.latest(node_id, payloads.FAULT)
         if fault is None:
+            return None
+        if fault.fields.get("code") in (FAULT_CLOSE_NOT_ARMED, FAULT_ARM_REFUSED):
+            # A refused CLOSE_NOW or ARM says nothing is wrong with the trap:
+            # it is not a FAULT state (Registry.fault says the same, live).
             return None
         return _ReportedFact(
             seq=fault.seq,

@@ -13,13 +13,19 @@ afterwards sees it, whether they were watching at the time or not.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
 from . import targets_reassembly
+from .capture_control import (
+    FAULT_ARM_REFUSED,
+    FAULT_CLOSE_NOT_ARMED,
+    CaptureCommand,
+    CloseCommand,
+)
 from .commands import FAULT_CODE_REFUSES, RESEND_BACKOFF_S, Command, CommandKind, ReportedState
 from .targets_reassembly import ReassemblyState
 
@@ -46,9 +52,47 @@ class TrapState(str, Enum):
 
 @dataclass
 class Capture:
-    tag: bytes
+    # `None` for a manual close with no tag read just before it (CLOSE_NOW,
+    # messages.md 2026-12-07): the trap closed, nobody knows on whom yet.
+    tag: bytes | None
     at: datetime
     acknowledged: bool = False
+    # Closed by the operator from the app, not fired by the trap's list.
+    manual: bool = False
+
+
+@dataclass(frozen=True)
+class CaptureReport:
+    """What a 19-byte HEARTBEAT adds (messages.md, 2026-12-07): capture mode,
+    and what the trap is doing that ``state`` cannot say. A 16-byte one, from
+    a trap built before then, carries none of it: pass ``None``."""
+
+    capturing: bool
+    pause_at_utc_min: int | None
+    # Sweeping to armed, or about to start on its own (after boot or a
+    # calibration): the station must not offer "Armar" meanwhile.
+    arming: bool = False
+    calibrating: bool = False
+    # Released by DISARM: stays released until an ARM.
+    maintenance: bool = False
+
+
+def capture_report_from_fields(fields: Mapping[str, object]) -> CaptureReport | None:
+    """The capture mode a stored HEARTBEAT carries, ``None`` for a 16-byte one
+    (``payloads.decode_heartbeat`` leaves ``capturing`` as ``None`` there)."""
+    capturing = fields.get("capturing")
+    if not isinstance(capturing, bool):
+        return None
+    pause_at = fields.get("pause_at_utc_min")
+    flags = fields.get("flags")
+    bits = flags if isinstance(flags, int) else 0
+    return CaptureReport(
+        capturing=capturing,
+        pause_at_utc_min=pause_at if isinstance(pause_at, int) else None,
+        arming=bool(bits & 0x02),
+        calibrating=bool(bits & 0x04),
+        maintenance=bool(bits & 0x08),
+    )
 
 
 @dataclass(frozen=True)
@@ -174,6 +218,28 @@ class Trap:
     # the released angle and back, without recording a capture. Set by the
     # test-fire route, cleared once the ARM is queued (app.py).
     rearm_after_test_fire: bool = False
+    # Capture mode, as the trap last reported it (domain/capture_control.py).
+    # `capture_supported` is `None` until a heartbeat arrives, `False` for a
+    # trap whose firmware predates capture mode (it cannot be paused without
+    # releasing it), `True` once it reports the mode.
+    capture_supported: bool | None = None
+    capturing: bool | None = None
+    pause_at_utc_min: int | None = None
+    # What the trap says it is doing (HEARTBEAT flags, 2026-12-07); all
+    # False for a trap that predates them.
+    arming: bool = False
+    calibrating: bool = False
+    maintenance: bool = False
+    # Why the last ARM was refused ("sin calibrar", "en calibracion"), shown
+    # until the next ARM; a refusal is not a FAULT state.
+    arm_refusal: str | None = None
+    # One operator decision about capture mode, pending until reported. Its
+    # own slot: pausing never displaces a list or an arm in flight.
+    capture_command: CaptureCommand | None = None
+    # A manual close in flight, and the reason the last one did not happen
+    # ("armando", "sin respuesta", ...), shown until the next close.
+    close_command: CloseCommand | None = None
+    close_refusal: str | None = None
     # RESOLVE_CAPTURE (0x88) frames still to send: the operator answered the
     # capture banner, so the trap forgets the tag it last fired on and that
     # bird can fire it again on its next visit. Set by
@@ -242,6 +308,7 @@ class Registry:
         at: datetime,
         battery_mv: int | None = None,
         targets_version: int | None = None,
+        capture: CaptureReport | None = None,
     ) -> Trap:
         trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
         trap.state = state
@@ -251,6 +318,7 @@ class Registry:
             trap.battery_mv = battery_mv
         if targets_version is not None:
             trap.targets_version = targets_version
+        self._apply_capture_report(trap, capture)
 
         # The trap has now told us what it is, so any command we were waiting
         # on is checked against that report (DD15) -- ARM, DISARM, and
@@ -274,7 +342,71 @@ class Registry:
 
         return trap
 
+    def _apply_capture_report(self, trap: Trap, capture: CaptureReport | None) -> None:
+        if capture is None:
+            trap.capture_supported = False
+            trap.capturing = None
+            trap.pause_at_utc_min = None
+            trap.arming = trap.calibrating = trap.maintenance = False
+            # Firmware from before SET_CAPTURE drops it without a word, and no
+            # heartbeat of its can ever confirm it: a pause asked of this trap
+            # before its first heartbeat said what it runs is not pending on
+            # anything, and resending it would only spend airtime.
+            trap.capture_command = None
+            return
+        trap.capture_supported = True
+        trap.capturing = capture.capturing
+        trap.pause_at_utc_min = capture.pause_at_utc_min
+        trap.arming = capture.arming
+        trap.calibrating = capture.calibrating
+        trap.maintenance = capture.maintenance
+        pending = trap.capture_command
+        if pending is not None and pending.satisfied_by(
+            capture.capturing, capture.pause_at_utc_min
+        ):
+            trap.capture_command = None
+
+    def restore_capture_report(self, node_id: int, capture: CaptureReport | None) -> None:
+        """Rehydration-only: the capture mode of the latest HEARTBEAT."""
+        trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
+        self._apply_capture_report(trap, capture)
+
+    def command_capture(
+        self,
+        node_id: int,
+        *,
+        capture: bool | None,
+        pause_at_utc_min: int | None,
+        expires_at: datetime | None = None,
+    ) -> None:
+        """Ask a trap to capture (``True``), pause (``False``) or only take
+        the schedule (``None``). Replaces any capture decision still pending:
+        the newest one is what the operator wants. A trap whose heartbeat
+        showed firmware from before SET_CAPTURE is not asked at all (see
+        :meth:`_apply_capture_report`)."""
+        trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
+        if trap.capture_supported is False:
+            trap.capture_command = None
+            return
+        trap.capture_command = CaptureCommand(
+            capture=capture, pause_at_utc_min=pause_at_utc_min, expires_at=expires_at
+        )
+
+    def command_close(self, node_id: int, *, close_id: int, at: datetime) -> None:
+        trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
+        trap.close_command = CloseCommand(close_id=close_id, issued_at=at)
+        trap.close_refusal = None
+
+    def give_up_close(self, trap: Trap) -> None:
+        """A close nobody answered within CLOSE_GIVE_UP_S."""
+        trap.close_command = None
+        trap.close_refusal = "sin respuesta de la trampa"
+
     def command_arm(self, node_id: int, at: datetime) -> None:
+        self._traps.setdefault(node_id, Trap(node_id=node_id)).arm_refusal = None
+        self._command_arm(node_id, at)
+
+    def _command_arm(self, node_id: int, at: datetime) -> None:
         self._set_pending(node_id, Command(kind=CommandKind.ARM))
         # station/remote-arm-restored: recorded regardless of whether this
         # call came from a live `POST /arm` or a rehydrated legacy
@@ -329,7 +461,14 @@ class Registry:
         trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
         trap.pending_command = command
 
-    def captured(self, node_id: int, tag: bytes, state: TrapState, at: datetime) -> Capture:
+    def captured(
+        self,
+        node_id: int,
+        tag: bytes | None,
+        state: TrapState,
+        at: datetime,
+        manual: bool = False,
+    ) -> Capture:
         """``state`` is the node's own reported ``state_after`` (CRITICAL A,
         sdd-verify field-station-p4 batch 2a), applied the same way
         :meth:`heartbeat` already applies its own ``state`` argument -- a
@@ -354,7 +493,11 @@ class Registry:
         trap.state = state
         trap.state_may_be_stale = False  # WARNING C: a live report is always the newest one
         trap.last_seen = at
-        trap.capture = Capture(tag=tag, at=at)
+        trap.capture = Capture(tag=tag, at=at, manual=manual)
+        if manual:
+            # CLOSE_NOW answered: the close is done, whichever resend got it.
+            trap.close_command = None
+            trap.close_refusal = None
         if trap.pending_command is not None:
             report = ReportedState(
                 armed=state is TrapState.ARMED, targets_version=trap.targets_version
@@ -363,7 +506,9 @@ class Registry:
                 trap.pending_command = None
         return trap.capture
 
-    def restore_capture(self, node_id: int, tag: bytes, at: datetime) -> Capture:
+    def restore_capture(
+        self, node_id: int, tag: bytes | None, at: datetime, manual: bool = False
+    ) -> Capture:
         """Rehydration-only counterpart to :meth:`captured` (CRITICAL 2,
         sdd-verify field-station-p4): a capture replayed from the store at
         boot must never overwrite ``state``/``last_seen`` itself — those
@@ -383,7 +528,7 @@ class Registry:
         one may overwrite ``state``/``last_seen``.
         """
         trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
-        trap.capture = Capture(tag=tag, at=at)
+        trap.capture = Capture(tag=tag, at=at, manual=manual)
         return trap.capture
 
     def restore_reported_state(self, node_id: int, state: TrapState, at: datetime) -> None:
@@ -539,7 +684,9 @@ class Registry:
         if trap.pending_targets_fetch is None:
             trap.pending_targets_fetch = PendingTargetsFetch()
 
-    def fault(self, node_id: int, at: datetime, code: int | None) -> None:
+    def fault(
+        self, node_id: int, at: datetime, code: int | None, detail: str | None = None
+    ) -> None:
         """A `FAULT` uplink (radio-gateway spec.md): the trap itself reported
         it, exactly the same standing as a heartbeat (S4) — not this
         station's own guess about a node gone quiet, which `is_reachable()`
@@ -571,6 +718,23 @@ class Registry:
         anything, in either direction.
         """
         trap = self._traps.setdefault(node_id, Trap(node_id=node_id))
+        if code == FAULT_CLOSE_NOT_ARMED:
+            # A refused CLOSE_NOW (messages.md, 2026-12-07): nothing moved and
+            # nothing is broken, so the trap's state stays what it reported.
+            trap.last_seen = at
+            trap.close_command = None
+            trap.close_refusal = detail or "no estaba armada"
+            return
+        if code == FAULT_ARM_REFUSED:
+            # A refused ARM ("sin calibrar", "en calibracion", or a two-board
+            # trap that needs a person): nothing moved and nothing is broken.
+            # Shown as "Fallo" until the next heartbeat, it read as the trap
+            # not knowing its own state (bench, 2026-12-07).
+            trap.last_seen = at
+            trap.arm_refusal = detail or "la trampa no lo aceptó"
+            if trap.pending_command is not None and trap.pending_command.kind is CommandKind.ARM:
+                trap.pending_command = None
+            return
         trap.state = TrapState.FAULT
         trap.state_may_be_stale = False  # WARNING C: a live report is always the newest one
         trap.last_seen = at
@@ -677,6 +841,30 @@ class Registry:
                     "last_seen": trap.last_seen.isoformat() if trap.last_seen else None,
                     "test_fire_pending": trap.rearm_after_test_fire,
                     "resolve_capture_pending": trap.resolve_capture_sends_left > 0,
+                    # Capture mode (domain/capture_control.py): reported by
+                    # the trap. `capture_supported` False is a trap whose
+                    # firmware cannot pause without releasing.
+                    "capture_supported": trap.capture_supported,
+                    "capturing": trap.capturing,
+                    "pause_at_utc_min": trap.pause_at_utc_min,
+                    # What the operator asked and the trap has not shown yet:
+                    # "capture", "pause", "schedule" or None.
+                    "capture_pending": (
+                        None
+                        if trap.capture_command is None
+                        else "schedule"
+                        if trap.capture_command.capture is None
+                        else "capture"
+                        if trap.capture_command.capture
+                        else "pause"
+                    ),
+                    "close_pending": trap.close_command is not None,
+                    "close_refusal": trap.close_refusal,
+                    # What the trap says it is doing (HEARTBEAT flags).
+                    "arming": trap.arming,
+                    "calibrating": trap.calibrating,
+                    "maintenance": trap.maintenance,
+                    "arm_refusal": trap.arm_refusal,
                     # station/remote-arm-restored: the honest caveat --
                     # `wall_reached()` is still a firmware placeholder
                     # (docs/pending.md), so `state == "armed"` only ever
@@ -691,8 +879,13 @@ class Registry:
                     ),
                     "capture": (
                         {
-                            "tag": trap.capture.tag.hex().upper(),
+                            "tag": (
+                                trap.capture.tag.hex().upper()
+                                if trap.capture.tag is not None
+                                else None
+                            ),
                             "at": trap.capture.at.isoformat(),
+                            "manual": trap.capture.manual,
                         }
                         if trap.capture
                         else None

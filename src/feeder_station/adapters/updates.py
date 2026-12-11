@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import ssl
 import stat
 import subprocess
@@ -33,6 +32,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from feeder_station.domain.versions import is_prerelease, parse_version
 
 REPO = "JuanReyes01/feeder-field-station"
 RELEASES_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
@@ -59,28 +60,8 @@ def asset_name(version: str, system: str, mode: str) -> str:
 
 
 # --- versions ------------------------------------------------------------------
-
-_VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-.]?(a|b|rc)\.?(\d+))?$", re.IGNORECASE)
-_STAGE = {"a": 0, "b": 1, "rc": 2}
-
-
-def parse_version(text: str) -> tuple[tuple[int, ...], tuple[int, int]] | None:
-    """``0.2.0`` / ``v0.2.0-rc2`` / ``0.2.0rc2`` -> a sortable key; a final
-    release sorts after every pre-release of the same numbers. None when
-    the text is not a version at all."""
-    match = _VERSION.match(text.strip())
-    if match is None:
-        return None
-    numbers = tuple(int(part) for part in match.group(1).split("."))
-    numbers = numbers + (0,) * (3 - len(numbers)) if len(numbers) < 3 else numbers
-    if match.group(2) is None:
-        return numbers, (9, 0)
-    return numbers, (_STAGE[match.group(2).lower()], int(match.group(3)))
-
-
-def is_prerelease(version: str) -> bool:
-    parsed = parse_version(version)
-    return parsed is not None and parsed[1][0] != 9
+# parse_version / is_prerelease live in domain/versions.py, shared with the
+# firmware the station offers; imported above and re-exported here.
 
 
 @dataclass(frozen=True)
@@ -167,8 +148,10 @@ def _request(url: str, user_agent: str) -> urllib.request.Request:
     return urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "*/*"})
 
 
-def fetch_releases(user_agent: str) -> list[dict[str, Any]]:
-    request = _request(RELEASES_URL, user_agent)
+def fetch_releases(user_agent: str, url: str = RELEASES_URL) -> list[dict[str, Any]]:
+    """The newest releases of a public repository; this station's by
+    default, the firmware's for adapters/firmware_update.py."""
+    request = _request(url, user_agent)
     request.add_header("Accept", "application/vnd.github+json")
     with urllib.request.urlopen(request, timeout=15, context=_ssl_context()) as response:
         data = json.load(response)

@@ -45,6 +45,9 @@ GET_BACKLOG = 0x86
 GET_TARGETS = 0x87
 RESOLVE_CAPTURE = 0x88
 CALIBRATE = 0x89
+# Added 2026-12-07 (messages.md): capture mode and the manual close.
+SET_CAPTURE = 0x8A
+CLOSE_NOW = 0x8B
 
 # CALIBRATE actions, CALIBRATION results (docs/protocol/messages.md, added
 # 2026-12-05): the latch calibrated from the station instead of over USB.
@@ -66,6 +69,27 @@ CALIBRATION_MIN_TRAVEL_DEG = 5
 
 TAG_BYTES = 7
 
+# SET_CAPTURE / HEARTBEAT capture fields (messages.md, added 2026-12-07).
+CAPTURE_PAUSE = 0
+CAPTURE_ON = 1
+CAPTURE_KEEP = 0xFF  # SET_CAPTURE leaves the trap's capture mode as it is
+PAUSE_AT_NONE = 0xFFFF  # no automatic daily pause
+MINUTES_PER_DAY = 1440
+HEARTBEAT_FLAG_CAPTURING = 0x01
+# What the trap is doing that `state` cannot say (same byte, 2026-12-07):
+# sweeping to armed or about to; in calibration; released for maintenance.
+HEARTBEAT_FLAG_ARMING = 0x02
+HEARTBEAT_FLAG_CALIBRATING = 0x04
+HEARTBEAT_FLAG_MAINTENANCE = 0x08
+HEARTBEAT_BYTES = 16
+HEARTBEAT_WITH_CAPTURE_BYTES = 19
+
+# CAPTURED.cause (messages.md, added 2026-12-07): why the trap released.
+CAUSE_TARGET_LIST = 0
+CAUSE_MANUAL = 1
+CAPTURED_BYTES = 12
+CAPTURED_WITH_CAUSE_BYTES = 13
+
 # SET_TARGETS header: targets_version (2) + seq (2) + seq_total (2) + count (1).
 _SET_TARGETS_HEADER_BYTES = 7
 # How many tags one SET_TARGETS (or TARGETS) frame carries. Not (200-7)//7=27,
@@ -77,6 +101,25 @@ _SET_TARGETS_HEADER_BYTES = 7
 # gateway could not encode and dropped without a word, so those lists never
 # reached the trap (seen 2026-11-07: a 48-tag list resent for minutes).
 TAGS_PER_SET_TARGETS_FRAME = (PAYLOAD_MAX - HEADER_BYTES - _SET_TARGETS_HEADER_BYTES) // TAG_BYTES
+
+# How many SET_TARGETS parts a trap can reassemble: the firmware's
+# TARGET_LIST_MAX_PARTS (feeder-node-firmware, components/target_list), one
+# bit of its 32-bit received_mask per part. A list split into more parts is
+# refused whole by the trap (FAULT TARGET_LIST_TOO_LARGE) and it keeps hunting
+# its previous list, so the station refuses it first, at the edit. Change the
+# two together. Was 5 (130 tags) on the trap and 3 (78) here before
+# 2026-12-07, when the CICG needed lists in the hundreds.
+NODE_MAX_TARGET_PARTS = 32
+
+# The longest list of interest one trap can hold: 32 x 26 = 832 tags.
+MAX_TARGET_TAGS = NODE_MAX_TARGET_PARTS * TAGS_PER_SET_TARGETS_FRAME
+
+# A trap with firmware from before 2026-12-07 (it reports the 16-byte
+# HEARTBEAT, without capture mode) reassembles 5 parts at most: 130 tags.
+# Longer, it refuses the list whole and keeps the one it had, so the station
+# holds such a trap to this until it is updated.
+LEGACY_NODE_MAX_TARGET_PARTS = 5
+LEGACY_MAX_TARGET_TAGS = LEGACY_NODE_MAX_TARGET_PARTS * TAGS_PER_SET_TARGETS_FRAME
 
 
 class PayloadError(ValueError):
@@ -92,9 +135,7 @@ def _require_len(payload: bytes, expected: int, name: str) -> None:
     applies to the header).
     """
     if len(payload) != expected:
-        raise PayloadError(
-            f"{name} payload of {len(payload)} bytes, expected exactly {expected}"
-        )
+        raise PayloadError(f"{name} payload of {len(payload)} bytes, expected exactly {expected}")
 
 
 def _require_min_len(payload: bytes, minimum: int, name: str) -> None:
@@ -151,6 +192,14 @@ class Heartbeat:
     targets_version: int
     reads_today: int
     last_read_epoch: int
+    # Added 2026-12-07: `None` from a trap built before capture mode existed
+    # (a 16-byte HEARTBEAT), which fires on its list whenever it is armed.
+    capturing: bool | None = None
+    # UTC minute of the day the trap pauses itself at, `None` for no
+    # automatic pause or a trap that predates it.
+    pause_at_utc_min: int | None = None
+    # The whole flags byte (HEARTBEAT_FLAG_*), `None` from a 16-byte one.
+    flags: int | None = None
 
 
 def decode_heartbeat(payload: bytes) -> Heartbeat:
@@ -160,9 +209,23 @@ def decode_heartbeat(payload: bytes) -> Heartbeat:
     # clock_epoch, last_read_epoch: 4 bytes LE uint32 — pinned by messages.md's
     # "Timestamps are UTC seconds since the Unix epoch, uint32".
     # targets_version, reads_today: 2 bytes LE each — assumption, as in HELLO.
-    _require_len(payload, 16, "HEARTBEAT")
+    # flags (1), pause_at_utc_min (2 LE): pinned 2026-12-07; a trap built
+    # before then sends the first 16 bytes only, and both are then `None`.
+    if len(payload) not in (HEARTBEAT_BYTES, HEARTBEAT_WITH_CAPTURE_BYTES):
+        raise PayloadError(
+            f"HEARTBEAT payload of {len(payload)} bytes, expected "
+            f"{HEARTBEAT_BYTES} or {HEARTBEAT_WITH_CAPTURE_BYTES}"
+        )
     state = payload[0]
     _require_valid_state(state, "state", "HEARTBEAT")
+    capturing: bool | None = None
+    pause_at: int | None = None
+    flags: int | None = None
+    if len(payload) == HEARTBEAT_WITH_CAPTURE_BYTES:
+        flags = payload[16]
+        capturing = bool(flags & HEARTBEAT_FLAG_CAPTURING)
+        raw_pause = payload[17] | (payload[18] << 8)
+        pause_at = None if raw_pause == PAUSE_AT_NONE else raw_pause
     return Heartbeat(
         state=state,
         battery_mv=payload[1] | (payload[2] << 8),
@@ -173,6 +236,9 @@ def decode_heartbeat(payload: bytes) -> Heartbeat:
         last_read_epoch=(
             payload[12] | (payload[13] << 8) | (payload[14] << 16) | (payload[15] << 24)
         ),
+        capturing=capturing,
+        pause_at_utc_min=pause_at,
+        flags=flags,
     )
 
 
@@ -204,12 +270,20 @@ class Captured:
     tag: bytes
     epoch: int
     state_after: int
+    # Added 2026-12-07: CAUSE_TARGET_LIST or CAUSE_MANUAL; `None` from a trap
+    # built before then (12 bytes), which only ever released on its list.
+    cause: int | None = None
 
 
 def decode_captured(payload: bytes) -> Captured:
     # tag[7]: pinned. epoch: 4 bytes LE uint32 — pinned (Timestamps convention).
     # state_after: 1 byte — assumption; same small enum as HEARTBEAT.state.
-    _require_len(payload, 12, "CAPTURED")
+    # cause: 1 byte, pinned 2026-12-07, absent from older traps.
+    if len(payload) not in (CAPTURED_BYTES, CAPTURED_WITH_CAUSE_BYTES):
+        raise PayloadError(
+            f"CAPTURED payload of {len(payload)} bytes, expected "
+            f"{CAPTURED_BYTES} or {CAPTURED_WITH_CAUSE_BYTES}"
+        )
     state_after = payload[11]
     _require_valid_state(state_after, "state_after", "CAPTURED")
     tag = payload[0:7]
@@ -217,6 +291,7 @@ def decode_captured(payload: bytes) -> Captured:
         tag=tag,
         epoch=(payload[7] | (payload[8] << 8) | (payload[9] << 16) | (payload[10] << 24)),
         state_after=state_after,
+        cause=payload[12] if len(payload) == CAPTURED_WITH_CAUSE_BYTES else None,
     )
 
 
@@ -449,6 +524,26 @@ def encode_resolve_capture() -> bytes:
     return b""
 
 
+def encode_set_capture(*, capture: int, pause_at_utc_min: int | None) -> bytes:
+    # capture (1): CAPTURE_PAUSE, CAPTURE_ON or CAPTURE_KEEP. pause_at_utc_min
+    # (2 LE): 0-1439, or PAUSE_AT_NONE for no automatic pause (messages.md,
+    # added 2026-12-07).
+    if capture not in (CAPTURE_PAUSE, CAPTURE_ON, CAPTURE_KEEP):
+        raise ValueError(f"SET_CAPTURE capture must be 0, 1 or 0xFF, got {capture}")
+    pause = PAUSE_AT_NONE if pause_at_utc_min is None else pause_at_utc_min
+    if pause != PAUSE_AT_NONE and not 0 <= pause < MINUTES_PER_DAY:
+        raise ValueError(f"SET_CAPTURE pause_at_utc_min must be 0-1439, got {pause}")
+    return bytes([capture, pause & 0xFF, (pause >> 8) & 0xFF])
+
+
+def encode_close_now(*, close_id: int) -> bytes:
+    # close_id (2 LE), never 0: the trap closes once per id and answers a
+    # repeat with the same CAPTURED (messages.md, added 2026-12-07).
+    if not 1 <= close_id <= 0xFFFF:
+        raise ValueError(f"CLOSE_NOW close_id must be 1-65535, got {close_id}")
+    return bytes([close_id & 0xFF, (close_id >> 8) & 0xFF])
+
+
 def encode_time_sync(*, epoch: int) -> bytes:
     # epoch: 4 bytes LE uint32 — pinned (Timestamps convention). No confidence
     # or refusal field: the protocol has none (D7); a station that must not
@@ -574,7 +669,12 @@ def decode_targets(payload: bytes) -> Targets:
     _require_len(payload, expected, "TARGETS")
 
     tags = tuple(
-        bytes(payload[_SET_TARGETS_HEADER_BYTES + i * TAG_BYTES : _SET_TARGETS_HEADER_BYTES + (i + 1) * TAG_BYTES])
+        bytes(
+            payload[
+                _SET_TARGETS_HEADER_BYTES + i * TAG_BYTES : _SET_TARGETS_HEADER_BYTES
+                + (i + 1) * TAG_BYTES
+            ]
+        )
         for i in range(count)
     )
     return Targets(targets_version=targets_version, seq=seq, seq_total=seq_total, tags=tags)

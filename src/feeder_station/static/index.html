@@ -216,6 +216,71 @@
   .capture-body h3 { margin: 10px 0 2px; font-size: 14px; font-weight: 600; grid-column: 1 / -1; }
   .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
   .section-head h2 { margin: 0; }
+  /* The menu's links, its traps and the station's state, in one column. */
+  .nav-body { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; }
+  .nav-toggle { display: none; }
+  /* Every trap in the menu, with what it is doing. Past 8: the ones that need
+     attention, the pinned ones and a search that reaches any of them. */
+  .nav-traps { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; }
+  .nav-section {
+    display: flex; align-items: center; gap: 6px; font-size: 12px; letter-spacing: .06em;
+    text-transform: uppercase; color: #B9C4BE; padding: 8px 10px 4px; font-weight: 500;
+  }
+  button.nav-section { background: transparent; border: 0; min-height: 32px; width: 100%; justify-content: flex-start; text-align: left; white-space: nowrap; font-size: 11px; letter-spacing: .04em; }
+  .layout > nav a.nav-trap {
+    display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; column-gap: 8px; align-items: center;
+    min-height: 0; padding: 6px 10px; font-weight: 500;
+  }
+  .nav-trap .nt-code { font-family: var(--mono); font-size: 12px; color: #B9C4BE; font-weight: 400; margin-left: 4px; }
+  .nav-trap .nt-state { grid-column: 2 / -1; font-size: 12px; color: #B9C4BE; font-weight: 400; line-height: 1.3; }
+  .layout > nav a.nav-trap.on .nt-code, .layout > nav a.nav-trap.on .nt-state { color: var(--muted); }
+  .nav-search { position: relative; padding: 0 0 4px; }
+  .nav-search input { width: 100%; min-height: 40px; font-size: 15px; padding-right: 52px; }
+  .nav-search .kbd { position: absolute; right: 8px; top: 9px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
+  .nav-results {
+    position: fixed; z-index: 30; max-height: 70vh; overflow-y: auto; background: var(--surface); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.25);
+  }
+  .nav-results .nr-group { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 6px 8px 2px; }
+  .nav-results .nr-row { display: flex; align-items: center; gap: 6px; border-radius: 6px; }
+  .nav-results .nr-row.on { background: var(--info-soft); }
+  .layout > nav .nav-results a { flex: 1 1 auto; min-width: 0; color: var(--ink); min-height: 0; padding: 7px 8px; display: flex; gap: 8px; align-items: center; font-weight: 500; }
+  .nav-results .nr-state { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+  .pin { min-height: 32px; min-width: 32px; padding: 4px; border: 0; background: transparent; color: var(--muted); }
+  .pin.on { color: var(--accent); }
+  .pin svg { width: 16px; height: 16px; }
+  /* A small menu that opens under its button. */
+  .menu {
+    position: absolute; z-index: 15; min-width: 220px; max-height: 60vh; overflow-y: auto; padding: 6px;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); display: flex; flex-direction: column; text-align: left;
+  }
+  .menu button { border: 0; justify-content: flex-start; min-height: 38px; font-weight: 400; white-space: nowrap; }
+  .menu button:hover { background: var(--soft); }
+  .menu .menu-note { font-size: 12px; color: var(--muted); padding: 4px 10px; }
+  .menu button.danger-text { color: var(--warn); }
+  /* Lists: who each trap looks for, one box per trap. */
+  .bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--ink); color: #fff; border-radius: 8px; padding: 10px 12px; }
+  .bulk > .strong { margin-right: 8px; }
+  .bulk button { min-height: 40px; background: transparent; color: #fff; border-color: #8FA59A; }
+  .bulk button.danger-outline { color: #FFB596; border-color: #FFB596; background: transparent; }
+  table.lists th, table.lists td { text-align: center; }
+  table.lists th:first-child, table.lists td:first-child, table.lists th:nth-child(2), table.lists td:nth-child(2), table.lists td:last-child, table.lists th:last-child { text-align: left; }
+  table.lists th { vertical-align: bottom; white-space: normal; }
+  table.lists .th-trap { font-size: 13px; line-height: 1.3; font-weight: 600; color: var(--ink); background: transparent; border: 1px solid transparent; min-height: 0; padding: 4px 6px; flex-direction: column; }
+  table.lists .th-trap.on { border-color: var(--ink); }
+  table.lists .th-sub { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  table.lists .th-name { white-space: nowrap; }
+  .cell { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 6px; border: 2px solid #8A968F; background: var(--surface); color: #fff; font-weight: 700; font-size: 17px; }
+  .cell.on { background: var(--accent); border-color: var(--accent); }
+  .cell.all { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+  .cell.part { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+  .cell:disabled { opacity: .35; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; color: var(--muted); }
+  .legend .cell { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; font-size: 12px; vertical-align: middle; margin-right: 6px; }
+  table.lists tr.sel td { background: #F4F8F6; }
+  .chip-button { min-height: 34px; padding: 4px 12px; border-radius: 999px; border-color: #8A968F; font-size: 14px; }
+  .chip-button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
   @media (max-width: 720px) {
     /* On a phone the menu is a compact bar on top, not a column before the content. */
     .layout > nav {
@@ -230,19 +295,30 @@
     .trap-switch button { width: auto; flex: 0 0 auto; }
     .layout > nav .status { flex: 1 1 100%; margin-top: 4px; padding: 8px 0 0; flex-direction: row; flex-wrap: wrap; gap: 4px 16px; }
     main { padding: 16px; }
+    /* The rest of the menu opens with "Menú"; the capture state stays in view. */
+    .nav-toggle { display: inline-flex; margin-left: auto; min-height: 40px; background: transparent; color: #fff; border-color: #8FA59A; }
+    .layout > nav .brand { flex: 1 1 auto; }
+    .nav-body { flex: 1 1 100%; }
+    .layout > nav:not(.open) .nav-body { display: none; }
+    .nav-traps { flex: 1 1 100%; }
   }
 </style>
 <div class="layout">
-  <nav aria-label="Secciones">
+  <nav aria-label="Secciones" id="nav">
     <div class="brand">Estación CICG <span class="version" id="nav-version"></span></div>
+    <button class="nav-toggle" onclick="toggleNav()" aria-expanded="false" id="nav-toggle">Menú</button>
     <div class="trap-switch" id="trap-switch"></div>
-    <a href="#/inicio" data-nav="inicio">Inicio</a>
-    <a href="#/individuos" data-nav="individuos">Individuos</a>
-    <a href="#/visitas" data-nav="visitas">Visitas</a>
-    <a href="#/capturas" data-nav="capturas">Capturas</a>
-    <a href="#/bitacora" data-nav="bitacora">Bitácora</a>
-    <div class="status" id="nav-status">Cargando…</div>
-    <a href="#/estacion" data-nav="estacion" class="settings-link">Estación</a>
+    <div class="nav-body">
+      <a href="#/inicio" data-nav="inicio">Inicio</a>
+      <div class="nav-traps" id="nav-traps"></div>
+      <a href="#/individuos" data-nav="individuos">Individuos</a>
+      <a href="#/listas" data-nav="listas">Listas</a>
+      <a href="#/visitas" data-nav="visitas">Visitas</a>
+      <a href="#/capturas" data-nav="capturas">Capturas</a>
+      <a href="#/bitacora" data-nav="bitacora">Bitácora</a>
+      <div class="status" id="nav-status">Cargando…</div>
+      <a href="#/estacion" data-nav="estacion" class="settings-link">Estación</a>
+    </div>
   </nav>
   <main>
     <div id="banners" class="stack"></div>
@@ -278,7 +354,7 @@ const TRAP_TABS = {
 const data = { overview: null, health: null, specimens: null, gateway: null, update: null, station: null };
 const ui = {
   filter: "all", period: "1", visitTrap: "", trapSearch: "", updateHidden: false,
-  filters: { species: "", project: "", locality: "", sex: "", age: "", from: "", to: "", text: "", status: "", gap: "" }, scope: "all", entries: "",
+  filters: { species: "", project: "", locality: "", sex: "", age: "", from: "", to: "", text: "", status: "", gap: "", capture: "", since: "", seen: "", seenDays: "14", seenSince: "" }, scope: "all", entries: "",
   // Details only when asked for: lists, tables and each capture stay closed.
   showList: false, showUnknown: false, showAdd: false, showVisits: false, showBirdVisits: false,
   editBird: false, openCaptures: new Set(), visitTotal: null, threshold: 10,
@@ -373,15 +449,44 @@ function linkNote(t) {
   return [text, l.via_relay ? "warn" : "ok"];
 }
 
+// What the trap says it is doing (HEARTBEAT flags, 2026-12-07) comes before
+// the bare state: "Suelta" while it is arming itself read as "press Armar".
 function stateLabel(t) {
   if (t.has_latch === false) return "Solo lector";
   if (!t.state) return "Sin reporte";
+  if (t.calibrating) return "En calibración";
+  if (t.arming && t.state !== "armed") return "Armándose…";
+  if (t.maintenance && t.state === "idle") return "Suelta para mantenimiento";
   return STATE_ES[t.state] || t.state;
 }
 
 function stateClass(t) {
   if (t.state === "fired" || t.state === "fault" || !t.reachable) return "warn";
+  if (t.calibrating || t.arming) return "info";
   return t.state === "armed" ? "ok" : "";
+}
+
+// "Armar" only for a trap that is released and will not arm on its own:
+// not while it arms itself, calibrates or waits to re-arm after a release.
+// A trap whose firmware predates those reports keeps the old rule.
+function canOfferArm(t) {
+  if (t.state === "armed" || t.pending_command === "arm") return false;
+  if (t.capture_supported !== true) return true;
+  if (t.arming || t.calibrating || t.state === "fired") return false;
+  return t.calibration?.released != null || !t.calibration?.supported;
+}
+
+// Why there is no "Armar" right now, for a trap that is not armed.
+function armWait(t) {
+  if (t.calibrating) return "Está en calibración: se arma sola unos segundos después de terminar.";
+  if (t.arming) return "Se está armando sola.";
+  if (t.state === "fired") return "Se arma sola 5 s después de soltarse.";
+  if (t.calibration?.supported && t.calibration?.released == null) return "Sin calibrar: calíbrala antes de armarla.";
+  return "";
+}
+
+function armRefusal(t) {
+  return t.arm_refusal ? `<div class="small warn strong">No se armó: ${escapeHtml(t.arm_refusal)}.</div>` : "";
 }
 
 function clockNote(t) {
@@ -391,7 +496,11 @@ function clockNote(t) {
   return [`${offset > 0 ? "Adelantada" : "Atrasada"} ${Math.abs(offset)} s`, "warn"];
 }
 
+// How many tags this trap takes: 832, or 130 on firmware from before 2026-12-07.
+function trapLimit(t) { return t?.list_limit ?? interestLimit(); }
+
 function listNote(t) {
+  if ((t.wanted?.length ?? 0) > trapLimit(t)) return [`Demasiado larga para su firmware anterior (admite ${trapLimit(t)}): actualízala o quítale individuos`, "warn"];
   if (t.pending_command === "set_targets") {
     return t.reachable ? ["Enviando a la trampa…", "info"] : ["Sin conexión; la recibe al conectarse", "warn"];
   }
@@ -504,7 +613,38 @@ function makeBird(key, rows) {
     tag: main.tag, biomark: main.biomark, captures,
     capture_days: [...new Set(captures.map((c) => c.day))].sort(),
     times_seen: rows.reduce((n, s) => n + s.times_seen, 0),
+    ...seenOf(rows),
   };
+}
+
+// Where a bird was last read, by trap, with any of its tags.
+function seenOf(rows) {
+  const seenAt = {};
+  for (const s of rows) {
+    for (const [node, epoch] of Object.entries(s.seen_at || {})) {
+      if (!(node in seenAt) || epoch > seenAt[node]) seenAt[node] = epoch;
+    }
+  }
+  const newest = Object.entries(seenAt).sort((a, b) => b[1] - a[1])[0];
+  return { seenAt, lastSeen: newest ? newest[1] : null, lastSeenAt: newest ? Number(newest[0]) : null };
+}
+
+// "hoy 06:12", "ayer", "hace 9 días", "2 mar 2026".
+function seenWhen(epoch) {
+  const when = new Date(epoch * 1000);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.floor((today.getTime() - new Date(when).setHours(0, 0, 0, 0)) / 86400000);
+  if (days <= 0) return `hoy ${when.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  if (days === 1) return "ayer";
+  if (days < 60) return `hace ${days} días`;
+  return when.toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function seenText(b) {
+  if (b.lastSeen === null) return '<span class="muted">nunca visto</span>';
+  const others = Object.keys(b.seenAt).filter((n) => Number(n) !== b.lastSeenAt).map((n) => trapShort(trapById(n) || { code: trapCode(n) }));
+  return `${escapeHtml(seenWhen(b.lastSeen))} · ${escapeHtml(trapShort(trapById(b.lastSeenAt) || { code: trapCode(b.lastSeenAt) }))}${others.length ? `<span class="small muted"> · también ${escapeHtml(others.join(", "))}</span>` : ""}`;
 }
 
 function birds() {
@@ -568,10 +708,43 @@ function changeSummary(result, action, nodeId) {
   return parts.join(" ");
 }
 
+// Where every tag is wanted now, to put it back with "Deshacer".
+function interestSnapshot() {
+  return new Map((data.specimens?.specimens || []).map((s) => [s.tag, { all_traps: s.all_traps, node_ids: s.trap_ids.slice() }]));
+}
+
+// Several changes as one, undone together. Each step is a body for
+// /api/specimens/interest/change, or `{ set: {...} }` for /api/specimens/interest
+// (where a tag is wanted, said whole). `describe(n)` says what happened.
+async function changeMany(steps, describe) {
+  const before = interestSnapshot();
+  const changed = new Set();
+  const undo = () => (changed.size ? restoreInterest([...changed], before) : null);
+  try {
+    for (const step of steps) {
+      if (!(step.tags || step.set?.tags || []).length) continue;
+      if (step.set) {
+        await api("/api/specimens/interest", jsonBody("POST", step.set));
+        step.set.tags.forEach((tag) => changed.add(tag));
+      } else {
+        const result = await api("/api/specimens/interest/change", jsonBody("POST", step));
+        (result.changed_tags || []).forEach((tag) => changed.add(tag));
+      }
+    }
+  } catch (error) {
+    await refresh(true);
+    toast(`${error.message}${changed.size ? " Lo anterior sí se hizo." : ""}`, { error: true, undo: changed.size ? undo : null });
+    return false;
+  }
+  await refresh(true);
+  toast(changed.size ? describe(changed.size) : "Nada cambió.", { undo: changed.size ? undo : null });
+  return true;
+}
+
 // Every change of interest can be undone: each tag goes back to where it was.
 async function changeInterest(action, body) {
   const nodeId = body.node_id !== undefined ? body.node_id : scopeId();
-  const before = new Map((data.specimens?.specimens || []).map((s) => [s.tag, { all_traps: s.all_traps, node_ids: s.trap_ids.slice() }]));
+  const before = interestSnapshot();
   const result = await act("/api/specimens/interest/change", jsonBody("POST", { action, ...body, node_id: nodeId }));
   if (!result) return null;
   const changed = result.changed_tags || [];
@@ -612,18 +785,85 @@ function unmarkLost(key) {
 // A tag that is no bird yet (an unknown reading).
 function markTag(tag) { return changeInterest("add", { tags: [tag] }); }
 
+// Capture mode (SET_CAPTURE, 2026-12-07): a paused trap stays armed and only
+// stops firing on its list. What is shown is what the trap reports.
 function pauseTraps() {
-  return act("/api/traps/pause", { method: "POST" }, "Trampas desactivadas: se están soltando.");
+  return act("/api/traps/pause", { method: "POST" }, (r) => r.unsupported?.length
+    ? `Pausa enviada. ${count(r.unsupported.length, "trampa tiene", "trampas tienen")} firmware anterior y no se pausa.`
+    : "Pausa enviada: siguen armadas y dejan de disparar.");
 }
 
 async function confirmResume() {
   const latched = (data.overview?.traps || []).filter(canCapture).length;
   const ok = await confirmAction({
-    title: "¿Activar todas las trampas?",
-    text: `Se ${latched === 1 ? "arma 1 trampa con pestillo" : `arman ${latched} trampas con pestillo`} y vuelven a capturar a los individuos de interés. Una que se conecte después también se arma.`,
-    ok: "Activar todas",
+    title: "¿Reanudar la captura en todas las trampas?",
+    text: `${latched === 1 ? "La trampa con pestillo vuelve" : `Las ${latched} trampas con pestillo vuelven`} a dispararse con los individuos de su lista.`,
+    ok: "Reanudar todas",
   });
-  if (ok) await act("/api/traps/resume", { method: "POST" }, "Trampas activadas: se están armando.");
+  if (ok) await act("/api/traps/resume", { method: "POST" }, "Reanudación enviada.");
+}
+
+function canPause(t) { return canCapture(t) && t.capture_supported !== false; }
+
+// [text, css] for the trap's capture mode, or ["", ""] when it does not apply.
+function captureNote(t) {
+  if (!canCapture(t)) return ["", ""];
+  if (t.capture_supported === false) return ["Firmware anterior: no se puede pausar", "muted"];
+  if (t.capture_pending === "capture") return ["Reanudando…", "info"];
+  if (t.capture_pending === "pause") return ["Pausando…", "info"];
+  if (t.capturing === true) return ["Capturando", "ok"];
+  if (t.capturing === false) return ["En pausa", "warn"];
+  return ["", ""];
+}
+
+async function setCapture(id, on) {
+  if (on) {
+    const t = trapById(id);
+    const ok = await confirmAction({
+      title: `¿Reanudar ${t ? t.name : "la trampa"}?`,
+      text: "Vuelve a dispararse con los individuos de su lista.",
+      ok: "Reanudar",
+    });
+    if (!ok) return null;
+  }
+  return act(`/api/traps/${id}/capture?on=${on}`, { method: "POST" }, on ? "Reanudación enviada." : "Pausa enviada: sigue armada.");
+}
+
+async function closeTrap(id) {
+  const t = trapById(id);
+  const ok = await confirmAction({
+    title: `¿Cerrar ${t ? t.name : "la trampa"} ahora?`,
+    text: "La trampa se suelta ya, aunque esté en pausa, y queda como captura para responder. Si en los últimos 10 s leyó un tag, la captura queda a su nombre.",
+    ok: "Cerrar la trampa",
+    danger: true,
+  });
+  if (ok) await act(`/api/traps/${id}/close`, { method: "POST" }, "Cierre enviado.");
+}
+
+async function confirmMaintenance(id) {
+  const t = trapById(id);
+  const ok = await confirmAction({
+    title: `¿Soltar ${t ? t.name : "la trampa"} para mantenimiento?`,
+    text: "Queda suelta, sin registrar captura, y no se vuelve a armar sola, ni al reiniciarla, hasta que la armes.",
+    ok: "Soltar",
+    danger: true,
+  });
+  if (ok) await disarm(id);
+}
+
+// The header every trap tab shares: capture mode and the manual close.
+function trapActions(t) {
+  if (!canCapture(t)) return "";
+  const [note, css] = captureNote(t);
+  const close = t.capture_supported === false ? "" : t.close_pending
+    ? '<span class="chip info">Cerrando…</span>'
+    : `<button class="danger-outline" onclick="closeTrap(${t.node_id})">Cerrar la trampa</button>`;
+  const toggle = !canPause(t) || t.capturing === null ? ""
+    : t.capturing
+      ? `<button onclick="setCapture(${t.node_id}, false)">Pausar</button>`
+      : `<button class="primary" onclick="setCapture(${t.node_id}, true)">Reanudar</button>`;
+  const refusal = t.close_refusal ? `<div class="small warn strong">No se cerró: ${escapeHtml(t.close_refusal)}.</div>` : "";
+  return `<div class="row" style="align-items:center">${note ? `<span class="chip ${css}">${note}</span>` : ""}${toggle}${close}</div>${refusal}`;
 }
 
 const jsonBody = (method, body) => ({
@@ -632,8 +872,8 @@ const jsonBody = (method, body) => ({
 
 function arm(id) { return act(`/api/traps/${id}/arm`, { method: "POST" }); }
 function canCapture(t) { return t.has_latch !== false; }
-// Released and nothing left to send: the trap itself says it is deactivated.
-function confirmedPaused(t) { return t.state === "idle" && !t.pending_command; }
+// The trap itself reports it is paused, with nothing left to send.
+function confirmedPaused(t) { return t.capturing === false && !t.capture_pending; }
 function disarm(id) { return act(`/api/traps/${id}/disarm`, { method: "POST" }); }
 function testFire(id) { return act(`/api/traps/${id}/test-fire`, { method: "POST" }); }
 async function finishPrep(id) {
@@ -858,25 +1098,24 @@ function renderBanners() {
     parts.push(`<div class="banner banner-warn"><div><div class="title">Reloj de la estación sin confirmar</div>Las horas en esta pantalla pueden ser incorrectas y la estación no le pasa la hora a las trampas.</div>${onStation ? "" : '<a class="button" href="#/estacion">Qué hacer</a>'}</div>`);
   }
   if (data.overview?.paused) {
-    const latched = traps.filter(canCapture);
-    const done = latched.filter(confirmedPaused).length;
-    const detail = latched.length
-      ? `${done} de ${latched.length} ya ${latched.length === 1 ? "confirmó" : "confirmaron"} que ${latched.length === 1 ? "está suelta" : "están sueltas"}.`
-      : "Ninguna trampa conectada.";
-    parts.push(`<div class="banner banner-warn"><div><div class="title">Trampas desactivadas: no van a capturar</div>${detail} Una que se conecte ahora también se desactiva.</div>
-      <button class="primary" onclick="confirmResume()">Activar todas</button></div>`);
+    const auto = data.overview?.auto_pause_local;
+    parts.push(`<div class="banner banner-warn"><div><div class="title">Trampas en pausa: no van a capturar</div>Siguen armadas y registrando visitas, pero no se disparan.${auto ? ` Se pausan solas a las ${escapeHtml(auto)}.` : ""}</div>
+      <button class="primary" onclick="confirmResume()">Reanudar todas</button></div>`);
   }
   const link = data.health?.link;
   if (link && link.connected === false) {
     parts.push(`<div class="banner banner-warn"><div><div class="title">Enlace de radio caído</div>La gateway no responde.${link.last_error ? ` (${escapeHtml(link.last_error)})` : ""}</div>${onStation ? "" : '<a class="button" href="#/estacion">Elegir puerto</a>'}</div>`);
   }
   for (const t of traps.filter((x) => x.capture)) {
-    const subject = subjectByTag(t.capture.tag);
+    const subject = t.capture.tag ? subjectByTag(t.capture.tag) : null;
     const b = subject?.registered ? birdByTag(subject.tag) : null;
     const name = b ? `${b.code ? `${b.code} · ` : ""}${b.species || "Sin especie"}` : "Lectura desconocida";
+    const who = t.capture.tag
+      ? `<span class="strong">${escapeHtml(name)}</span> · <span class="mono">${escapeHtml(subject?.biomark || t.capture.tag)}</span>`
+      : '<span class="strong">Sin lectura en la antena</span>';
     parts.push(`<div class="banner banner-warn">
-      <div><div class="title">${escapeHtml(t.name)} se soltó</div>
-      <span class="strong">${escapeHtml(name)}</span> · <span class="mono">${escapeHtml(subject?.biomark || t.capture.tag)}</span>. Revisa la red y di qué encontraste.</div>
+      <div><div class="title">${escapeHtml(t.name)} ${t.capture.manual ? "se cerró desde la app" : "se soltó"}</div>
+      ${who}. Revisa la red y di qué encontraste.</div>
       <div class="row">
         <button class="primary" onclick="ack(${t.node_id}, 'capturado')">Capturado</button>
         <button onclick="ack(${t.node_id}, 'sin_colibri')">Sin colibrí</button>
@@ -891,9 +1130,31 @@ function renderBanners() {
   $("banners").innerHTML = parts.join("");
 }
 
+// Inicio's trap table: by number, the ones that need attention first, or by place.
+ui.homeSort = "number";
+try { ui.homeSort = localStorage.getItem("homeSort") || "number"; } catch (_) { /* default */ }
+const HOME_SORTS = [["number", "Por número"], ["attention", "Atención primero"], ["place", "Por lugar"]];
+
+function setHomeSort(value) {
+  ui.homeSort = value;
+  try { localStorage.setItem("homeSort", value); } catch (_) { /* this visit only */ }
+  render(true);
+}
+
+function homeTraps() {
+  const traps = sortedTraps();
+  if (ui.homeSort === "attention") {
+    return traps.map((t, i) => [t, i]).sort(([a, i], [b, j]) => trapBrief(b).attention - trapBrief(a).attention || i - j).map(([t]) => t);
+  }
+  if (ui.homeSort === "place") {
+    return traps.map((t, i) => [t, i]).sort(([a, i], [b, j]) => (!a.place) - (!b.place) || (a.place || "").localeCompare(b.place || "") || i - j).map(([t]) => t);
+  }
+  return traps;
+}
+
 function renderInicio() {
   const o = data.overview;
-  const traps = o?.traps || [];
+  const traps = homeTraps();
   const online = traps.filter((t) => t.reachable).length;
   const stats = [
     ["Visitas hoy", o?.visits_today ?? 0], ["Individuos hoy", o?.subjects_today ?? 0],
@@ -906,17 +1167,17 @@ function renderInicio() {
     const wanted = t.wanted?.length ?? 0;
     return `<tr>
       <td><a class="strong" href="#/trampa/${t.node_id}">${escapeHtml(t.name)}</a>${t.number != null ? ` <span class="small muted mono">${escapeHtml(t.code)}</span>` : ""}${link ? `<br><span class="small ${linkClass}">${escapeHtml(link)}</span>` : ""}</td>
-      <td class="strong ${isPrepared(t) ? stateClass(t) : "info"}">${isPrepared(t) ? escapeHtml(stateLabel(t)) : "Falta preparar"}</td>
+      <td class="strong ${isPrepared(t) ? stateClass(t) : "info"}">${isPrepared(t) ? escapeHtml(stateLabel(t)) : "Falta preparar"}${isPrepared(t) && captureNote(t)[0] ? `<br><span class="small ${captureNote(t)[1]}">${escapeHtml(captureNote(t)[0])}</span>` : ""}</td>
       <td class="${t.reachable ? "" : "warn strong"}">${t.reachable ? "" : "Sin señal · "}${escapeHtml(ago(t.last_seen))}</td>
       <td><span class="mono">${clockTime(t.clock_epoch)}</span><br><span class="${clockClass}">${clock}</span></td>
-      <td>${t.has_latch === false ? "No aplica" : `${wanted} de ${interestLimit()}<br><span class="${listClass}">${list}</span>`}</td>
+      <td>${t.has_latch === false ? "No aplica" : `${wanted} de ${trapLimit(t)}<br><span class="${listClass}">${list}</span>`}</td>
       <td>${t.visits_today ?? 0}</td>
     </tr>`;
   }).join("");
   $("screen").innerHTML = `
     <h1>Inicio</h1>
     <div class="grid">${stats.map(([label, value]) => `<div class="stat"><div class="small muted">${label}</div><div class="value">${value}</div></div>`).join("")}</div>
-    <div class="card scroll"><h2>Trampas</h2>
+    <div class="card scroll"><div class="section-head" style="margin-bottom:8px"><h2>Trampas</h2>${traps.length > 1 ? segmented(HOME_SORTS, ui.homeSort, "setHomeSort", "Orden de las trampas") : ""}</div>
       ${traps.length
         ? `<table style="min-width:720px"><thead><tr><th>Trampa</th><th>Estado</th><th>Última señal</th><th>Hora en la trampa</th><th>Lista de interés</th><th>Visitas hoy</th></tr></thead><tbody>${rows}</tbody></table>`
         : '<p class="muted">Prende una trampa: aparece aquí sola.</p>'}
@@ -959,11 +1220,21 @@ function renderTrampa(id, requestedTab) {
     prep: renderPrep, control: renderControl, config: renderConfig, list: renderList,
     visits: renderTrapVisits, log: renderTrapLog,
   }[tab](t);
+  // The neighbours in the menu's order, to go through the traps one by one.
+  const order = sortedTraps();
+  const at = order.findIndex((x) => x.node_id === t.node_id);
+  const prev = at > 0 ? order[at - 1] : null;
+  const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
+  const pin = order.length > NAV_ALL_MAX
+    ? `<button class="quiet" style="min-height:36px" onclick="togglePin(${t.node_id})">${pinnedTraps.has(t.node_id) ? "Quitar de fijadas" : "Fijar en el menú"}</button>`
+    : "";
   $("screen").innerHTML = `
-    <nav class="crumbs" aria-label="Ruta"><a href="#/inicio">Inicio</a><span aria-hidden="true">›</span><span>${escapeHtml(t.name)}</span></nav>
+    <div class="row between"><nav class="crumbs" aria-label="Ruta"><a href="#/inicio">Inicio</a><span aria-hidden="true">›</span><span>${escapeHtml(t.name)}</span></nav>
+      <div class="row small">${prev ? `<a href="#/trampa/${prev.node_id}/${tab}">‹ ${escapeHtml(trapShort(prev))}</a>` : ""}${next ? `<a href="#/trampa/${next.node_id}/${tab}">${escapeHtml(trapShort(next))} ›</a>` : ""}${pin}</div></div>
     <div><h1>${escapeHtml(t.name)}</h1>
       <div class="small muted">${t.number != null ? `Código ${escapeHtml(t.code)} · ` : ""}${escapeHtml(stateLabel(t))} · Última señal: ${escapeHtml(ago(t.last_seen).toLowerCase())} · ${t.has_latch === null ? "Sin definir" : t.has_latch ? "Con pestillo" : "Solo lector"}</div>
       ${t.link ? `<div class="small ${linkNote(t)[1]} strong">${escapeHtml(linkNote(t)[0])}</div>` : ""}</div>
+    ${isPrepared(t) ? trapActions(t) : ""}
     <div class="tabs" role="tablist">${tabLinks}</div>
     ${body}`;
   if (tab === "visits") loadVisits({ nodeId: t.node_id, days: 1 });
@@ -1072,7 +1343,10 @@ function renderPrep(t) {
     <div class="card step"><div class="strong">4. Escoger a quién capturar</div>${trapListEditor(t)}</div>
     <div class="card step"><div class="strong">5. Armado</div>
       <div>La trampa se arma sola. Estado ahora: <span class="strong ${stateClass(t)}">${escapeHtml(stateLabel(t))}</span></div>
-      ${t.state === "armed" ? "" : `<p class="small muted" style="margin:0">Si no llega a "Armada" en unos segundos, revisa la bitácora.</p><div><button onclick="arm(${t.node_id})">Armar</button></div>`}
+      ${t.state === "armed" ? "" : canOfferArm(t)
+        ? `<p class="small muted" style="margin:0">Si no llega a "Armada" en unos segundos, revisa la bitácora.</p><div><button onclick="arm(${t.node_id})">Armar</button></div>`
+        : `<p class="small muted" style="margin:0">${escapeHtml(armWait(t))}</p>`}
+      ${armRefusal(t)}
       <div><button class="primary" onclick="finishPrep(${t.node_id})">Terminar preparación</button></div></div>` : ""}
   </div>`;
 }
@@ -1089,14 +1363,16 @@ function renderControl(t) {
         ${t.reachable ? "" : `<div class="warn strong">Sin señal: este es su último reporte.</div>`}
         ${t.state_may_be_stale ? '<div class="warn strong">Puede no ser su último reporte.</div>' : ""}
       </div>
-      ${data.overview?.paused
-        ? `<div class="banner banner-warn"><div>Todas las trampas están desactivadas: esta no se arma ni se prueba.</div><button class="primary" onclick="confirmResume()">Activar todas</button></div>`
-        : `<div class="row">${armed
-          ? `<button class="danger-outline big" onclick="testFire(${t.node_id})">Disparar (prueba)</button>
-             <button class="danger-outline big" onclick="disarm(${t.node_id})">Desarmar para mantenimiento</button>`
-          : `<button class="primary big" onclick="arm(${t.node_id})">Armar</button>`}</div>`}
+      <div class="row">${armed
+        ? `<button class="danger-outline big" onclick="testFire(${t.node_id})">Disparar (prueba)</button>
+           <button class="danger-outline big" onclick="confirmMaintenance(${t.node_id})">Soltar para mantenimiento</button>`
+        : canOfferArm(t)
+          ? `<button class="primary big" onclick="arm(${t.node_id})">Armar</button>`
+          : `<span class="muted">${escapeHtml(armWait(t))}</span>`}</div>
+      ${armRefusal(t)}
       ${t.pending_command || t.test_fire_pending ? `<div class="banner banner-info"><div>${pending}: esperando confirmación de la trampa…</div><button onclick="cancelCommand(${t.node_id})">Cancelar</button></div>` : ""}
-      <p class="small muted" style="margin:0">La trampa se arma sola al prenderla y 5 s después de cada disparo. Se suelta cuando llega un individuo de su lista; el mismo tag no la vuelve a disparar hasta que respondas la captura (o 10 min). "Armada" confirma que el servo se movió, no que el aro esté puesto. "Armar" solo aparece si quedó desarmada.</p>
+      ${t.capture_supported === false ? `<div class="banner banner-info"><div>Esta trampa tiene un firmware anterior: no se puede pausar ni cerrar desde aquí. Actualízala.</div><a class="button" href="#/firmware/trampa/${t.node_id}">Actualizar por USB</a></div>` : ""}
+      <p class="small muted" style="margin:0">La trampa se arma sola al prenderla y 5 s después de cada disparo. Capturando, se suelta cuando llega un individuo de su lista; el mismo tag no la vuelve a disparar hasta que respondas la captura (o 10 min). En pausa sigue armada y registrando visitas, pero no se dispara${data.overview?.auto_pause_local ? `; se pausa sola a las ${escapeHtml(data.overview.auto_pause_local)}` : ""}. "Cerrar la trampa" la suelta a mano, también en pausa. "Armada" confirma que el servo se movió, no que el aro esté puesto.</p>
     </div>
     <div class="card"><div class="section-head"><h2>Últimos comandos</h2><a href="#/trampa/${t.node_id}/log">Ver bitácora</a></div><div id="log-rows" class="muted">Cargando…</div></div>
   </div>`;
@@ -1127,10 +1403,10 @@ function renderConfig(t) {
     ["Estado de la lista", list, listClass],
     ["Batería", t.battery_mv ? `${t.battery_mv} mV` : "Sin lectura en esta versión", ""],
   ];
-  return `<div class="card narrow stack">
+  return `<div class="stack narrow">
+  <div class="card stack">
     <form onsubmit="event.preventDefault(); saveTrapProfile(${t.node_id})" class="row" style="align-items:flex-end">
       <label style="flex:0 1 120px">Número${trapNumberInput(t)}</label>
-      <label style="flex:1 1 240px">Lugar (opcional)<input id="trap-name" value="${escapeHtml(t.place || "")}" placeholder="Comedero del jardín"></label>
       <button>Guardar</button>
     </form>
     <p class="small muted" style="margin:0">El número es el del CICG, el que va en la caja: la trampa se llama "Trampa" y ese número. El código ${escapeHtml(t.code)} sale de la placa y no cambia.</p>
@@ -1139,9 +1415,163 @@ function renderConfig(t) {
         <button aria-pressed="${t.has_latch === true}" onclick="setTrapType(${t.node_id}, true)">Con pestillo</button>
         <button aria-pressed="${t.has_latch === false}" onclick="setTrapType(${t.node_id}, false)">Solo lector</button>
       </div></div>
+  </div>
+  ${locationCard(t)}
+  ${locationHistory(t)}
+  ${firmwareCard(t)}
+  <div class="card stack">
     <div>${lines.map(([k, v, css]) => `<div class="line"><span class="muted">${k}</span><span class="${css}">${escapeHtml(v)}</span></div>`).join("")}</div>
     ${t.has_latch ? `<div><div class="small strong muted" style="margin-bottom:4px">Calibración del pestillo</div>${calibrationPanel(t)}</div>` : ""}
     ${t.has_latch ? `<div class="row"><button onclick="redoPrep(${t.node_id})">Volver a preparar</button></div>` : ""}
+  </div>
+  </div>`;
+}
+
+// --- Where the trap is, and was -----------------------------------------------
+// A place and its coordinates, with history: "Corregir" fixes the current one,
+// "Mover la trampa" starts a new one from a date. Exports put each read and
+// visit where the trap was that day.
+const locations = new Map(); // node_id -> { list, at }
+ui.editLocation = null;
+ui.moveOpen = false;
+
+async function loadLocations(nodeId, force) {
+  const known = locations.get(nodeId);
+  if (!force && known && Date.now() - known.at < 30000) return;
+  try {
+    const { locations: list } = await api(`/api/traps/${nodeId}/locations`);
+    locations.set(nodeId, { list, at: Date.now() });
+  } catch (_) { return; }
+  const r = route();
+  if (r.screen === "trampa" && String(r.id) === String(nodeId) && !isEditing()) render(true);
+}
+
+// "4.336712, -74.364021" (what Google Maps copies), with or without the comma,
+// or degrees, minutes and seconds: 4°20'12.2"N 74°21'50.5"W.
+function parseCoords(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return { lat: null, lon: null };
+  const decimal = raw.replace(/[()]/g, "").match(/^\s*(-?\d+(?:\.\d+)?)\s*[,;]?\s+(-?\d+(?:\.\d+)?)\s*$/)
+    || raw.replace(/[()]/g, "").match(/^\s*(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)\s*$/);
+  let lat; let lon;
+  if (decimal) {
+    lat = Number(decimal[1]); lon = Number(decimal[2]);
+  } else {
+    const parts = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*)?(?:(\d+(?:\.\d+)?)\s*["″]\s*)?([NSEOW])/gi)];
+    if (parts.length !== 2) throw new Error("Las coordenadas no se entienden. Pega algo como 4.336712, -74.364021.");
+    const value = (m) => (Number(m[1]) + Number(m[2] || 0) / 60 + Number(m[3] || 0) / 3600) * (/[SWO]/i.test(m[4]) ? -1 : 1);
+    lat = value(parts[0]); lon = value(parts[1]);
+  }
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) throw new Error("La latitud va de -90 a 90 y la longitud de -180 a 180.");
+  return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
+}
+
+function coordsText(l) { return l && l.lat != null && l.lon != null ? `${l.lat.toFixed(6)}, ${l.lon.toFixed(6)}` : ""; }
+
+function localInput(epoch) {
+  const d = new Date(epoch * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${isoDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The location typed in a form, checked before it goes out.
+function locationForm(prefix) {
+  const coords = parseCoords($(`${prefix}-coords`).value);
+  const altText = $(`${prefix}-alt`).value.trim();
+  const body = { place: $(`${prefix}-place`).value.trim() || null, ...coords, alt: altText === "" ? null : Number(altText) };
+  if (body.alt !== null && !Number.isFinite(body.alt)) throw new Error("La altitud va en metros, solo el número.");
+  return body;
+}
+
+async function saveLocation(nodeId, how) {
+  let body;
+  try { body = locationForm("loc"); } catch (error) { toast(error.message, { error: true }); return; }
+  if (how === "move") {
+    const since = $("loc-since").value;
+    if (!since) { toast("Falta la fecha desde la que está en el lugar nuevo.", { error: true }); return; }
+    body.since = since;
+  }
+  const result = await act(how === "move" ? `/api/traps/${nodeId}/locations` : `/api/traps/${nodeId}/location`,
+    jsonBody(how === "move" ? "POST" : "PUT", body), how === "move" ? "Trampa movida: la ubicación anterior queda en el historial." : "Ubicación guardada.");
+  if (result) {
+    locations.set(nodeId, { list: result.locations, at: Date.now() });
+    delete ui.locDraft.loc;
+    ui.moveOpen = false;
+    document.activeElement?.blur();
+    render(true);
+  }
+}
+
+async function saveLocationEdit(nodeId, id) {
+  let body;
+  try { body = locationForm("edit-loc"); } catch (error) { toast(error.message, { error: true }); return; }
+  const since = $("edit-loc-since").value;
+  if (since) body.since = since;
+  const result = await act(`/api/traps/${nodeId}/locations/${id}`, jsonBody("PATCH", body), "Ubicación corregida.");
+  if (result) {
+    locations.set(nodeId, { list: result.locations, at: Date.now() });
+    delete ui.locDraft["edit-loc"];
+    ui.editLocation = null;
+    render(true);
+  }
+}
+
+function editLocation(id) { ui.editLocation = id; delete ui.locDraft["edit-loc"]; ui.moveOpen = false; render(true); }
+function toggleMove() { ui.moveOpen = !ui.moveOpen; ui.editLocation = null; render(true); }
+
+// What was typed and not saved yet survives the page repainting.
+ui.locDraft = {};
+function locDraft(prefix, field, value) { ui.locDraft[prefix] = { ...(ui.locDraft[prefix] || {}), [field]: value }; }
+
+function locationFields(prefix, l) {
+  const draft = ui.locDraft[prefix] || {};
+  const value = (field, saved) => escapeHtml(field in draft ? draft[field] : saved);
+  return `<div class="row" style="align-items:flex-end">
+    <label style="flex:1 1 200px">Lugar<input id="${prefix}-place" value="${value("place", l?.place || "")}" oninput="locDraft('${prefix}', 'place', this.value)" placeholder="Caseta exterior"></label>
+    <label style="flex:1 1 240px">Coordenadas (latitud, longitud)<input id="${prefix}-coords" class="mono" value="${value("coords", coordsText(l))}" oninput="locDraft('${prefix}', 'coords', this.value)" placeholder="4.336712, -74.364021" autocomplete="off"></label>
+    <label style="flex:0 1 170px">Altitud (m), opcional<input id="${prefix}-alt" inputmode="decimal" value="${value("alt", l?.alt != null ? String(Math.round(l.alt)) : "")}" oninput="locDraft('${prefix}', 'alt', this.value)" placeholder="1750"></label>
+  </div>`;
+}
+
+function locationCard(t) {
+  const here = t.location;
+  return `<div class="card stack">
+    <div class="section-head"><h2>Dónde está ahora</h2><span class="small muted">${here ? `Desde ${escapeHtml(whenLong(here.since).replace(/^Hoy/, "hoy"))}` : "Sin ubicación todavía"}</span></div>
+    ${locationFields("loc", here)}
+    <p class="small muted" style="margin:0">Pega las coordenadas del GPS del celular: en Google Maps, mantén presionado el punto y copia los números que salen arriba. Grados decimales (WGS84).</p>
+    <div class="row">
+      ${here
+        ? `<button onclick="saveLocation(${t.node_id}, 'fix')">Corregir esta ubicación</button>
+           <button class="primary" onclick="toggleMove()" aria-expanded="${ui.moveOpen}">Mover la trampa…</button>`
+        : `<button class="primary" onclick="saveLocation(${t.node_id}, 'fix')">Guardar la ubicación</button>`}
+    </div>
+    ${here && ui.moveOpen ? `<div class="banner banner-info" style="align-items:flex-end"><div style="flex:1 1 260px">Escribe arriba el lugar y las coordenadas nuevas y di desde cuándo está ahí. La ubicación de ahora queda en el historial hasta esa fecha.</div>
+        <label style="flex:0 1 230px;color:inherit">Desde<input type="datetime-local" id="loc-since" value="${localInput(Date.now() / 1000)}"></label>
+        <div class="row"><button class="primary" onclick="saveLocation(${t.node_id}, 'move')">Mover</button><button onclick="toggleMove()">Cancelar</button></div></div>` : ""}
+    <p class="small muted" style="margin:0">${here ? '"Corregir" arregla un error de digitación y no cambia el historial. "Mover" cierra esta ubicación y abre una nueva desde la fecha que digas. ' : ""}Las exportaciones llevan, en cada lectura y visita, el lugar y las coordenadas de donde estaba la trampa ese día.</p>
+  </div>`;
+}
+
+function locationHistory(t) {
+  loadLocations(t.node_id);
+  const list = locations.get(t.node_id)?.list;
+  if (!list) return '<div class="card muted">Cargando el historial de ubicaciones…</div>';
+  if (!list.length) return "";
+  const missing = list.filter((l) => l.lat == null && l.visits > 0);
+  const rows = list.map((l) => {
+    if (ui.editLocation === l.id) {
+      return `<tr><td colspan="6"><div class="stack" style="gap:8px">${locationFields("edit-loc", l)}
+        <div class="row" style="align-items:flex-end"><label style="flex:0 1 230px">Desde<input type="datetime-local" id="edit-loc-since" value="${localInput(l.since)}"></label>
+          <button class="primary" onclick="saveLocationEdit(${t.node_id}, ${l.id})">Guardar</button><button onclick="editLocation(null)">Cancelar</button></div></div></td></tr>`;
+    }
+    return `<tr><td>${escapeHtml(whenLong(l.since))}</td><td>${l.until ? escapeHtml(whenLong(l.until)) : "hoy"}</td>
+      <td class="strong">${escapeHtml(l.place || "Sin nombre")}</td>
+      <td class="mono small ${l.lat == null ? "warn" : ""}">${l.lat == null ? "sin coordenadas" : escapeHtml(coordsText(l))}${l.alt != null ? `<br><span class="muted">${Math.round(l.alt)} m</span>` : ""}</td>
+      <td class="num">${fmt(l.visits, 0)}</td><td><button class="quiet" onclick="editLocation(${l.id})">Editar</button></td></tr>`;
+  }).join("");
+  return `<div class="card scroll"><h2>Historial de ubicaciones</h2>
+    <table style="min-width:620px"><thead><tr><th>Desde</th><th>Hasta</th><th>Lugar</th><th>Coordenadas</th><th class="num">Visitas</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    ${missing.length ? `<p class="small warn" style="margin:8px 0 0">${missing.map((l) => `${count(l.visits, "visita", "visitas")} en ${escapeHtml(l.place || "un lugar sin nombre")}`).join(" y ")} salen sin coordenadas en las exportaciones. Edita esa fila si quieres completarlas.</p>` : ""}
   </div>`;
 }
 
@@ -1149,8 +1579,10 @@ function renderList(t) {
   const [list] = listNote(t);
   const css = t.targets_match === true && t.pending_command !== "set_targets" ? "banner-ok"
     : t.targets_match === false ? "banner-warn" : "banner-info";
+  const wanted = t.wanted?.length ?? 0;
   return `<div class="card stack narrow">
-    <div class="banner ${css}"><div><span class="strong">${list}</span> · ${t.wanted?.length ?? 0} de ${interestLimit()} tags</div></div>
+    <div class="banner ${css}"><div><span class="strong">${list}</span> · ${wanted} de ${trapLimit(t)} tags</div>
+      <div class="row"><a class="button" href="#/listas">Ver todas las listas</a><button class="danger-outline" ${wanted ? "" : "disabled"} onclick="emptyList(${t.node_id})">Vaciar la lista</button></div></div>
     ${trapListEditor(t)}
   </div>`;
 }
@@ -1292,7 +1724,7 @@ function birdInterest(b) {
 
 // Individuos: the CICG's birds filtered down to who to mark. The buttons act on
 // exactly what the filters show, in the traps the "Dónde" selector names.
-const NO_FILTERS = { species: "", project: "", locality: "", sex: "", age: "", from: "", to: "", text: "", status: "", gap: "" };
+const NO_FILTERS = { species: "", project: "", locality: "", sex: "", age: "", from: "", to: "", text: "", status: "", gap: "", capture: "", since: "", seen: "", seenDays: "14", seenSince: "" };
 const NO_SPECIES = "__none__";
 
 // How long since the CICG last caught a bird, with any of its tags: the first
@@ -1314,7 +1746,7 @@ function gapOf(b) {
 
 function gapLabel(key) { return key === NO_DATE ? "Sin fecha de captura" : (GAPS.find(([k]) => k === key)?.[1] || key); }
 
-function interestLimit() { return data.specimens?.of_interest_limit ?? 78; }
+function interestLimit() { return data.specimens?.of_interest_limit ?? 832; }
 
 function scopeId() { return ui.scope === "all" ? null : Number(ui.scope); }
 
@@ -1348,6 +1780,96 @@ function captureMatches(c, f) {
     && (!f.from || c.day >= f.from) && (!f.to || c.day <= f.to);
 }
 
+// Recapture: by the last time the CICG caught the bird (in any project, with
+// any of its tags) and by whether the traps' antennas read it lately.
+function captureRule(b, f) {
+  if (f.capture === "since") {
+    const last = b.capture_days.at(-1);
+    return Boolean(f.since && last && last < f.since);
+  }
+  if (f.capture === "never") return b.captures.length === 1;
+  return true;
+}
+
+function seenRule(b, f) {
+  if (f.seen === "within") return b.lastSeen !== null && b.lastSeen >= Date.now() / 1000 - Number(f.seenDays || 14) * 86400;
+  if (f.seen === "notsince") return Boolean(f.seenSince) && b.lastSeen !== null && b.lastSeen < new Date(`${f.seenSince}T00:00:00`).getTime() / 1000;
+  if (f.seen === "never") return b.lastSeen === null;
+  return true;
+}
+
+function isoDay(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function monthsAgo(months) { const d = new Date(); d.setMonth(d.getMonth() - months); return isoDay(d); }
+function daysAgo(days) { const d = new Date(); d.setDate(d.getDate() - days); return isoDay(d); }
+
+// One click for the questions asked most often.
+const SHORTCUTS = [
+  ["Vistos esta semana", { seen: "within", seenDays: "7" }],
+  ["Sin capturar en 6 meses", { capture: "since", since: () => monthsAgo(6) }],
+  ["Nunca recapturados", { capture: "never" }],
+  ["Perdidos de vista (30 días)", { seen: "notsince", seenSince: () => daysAgo(30) }],
+];
+
+function shortcutOn([, set]) {
+  return Object.entries(set).every(([k, v]) => ui.filters[k] === (typeof v === "function" ? v() : v));
+}
+
+function applyShortcut(index) {
+  const shortcut = SHORTCUTS[index];
+  if (shortcutOn(shortcut)) {
+    // A second click takes it off.
+    const off = Object.fromEntries(Object.keys(shortcut[1]).map((k) => [k, NO_FILTERS[k]]));
+    ui.filters = { ...ui.filters, ...off };
+  } else {
+    ui.filters = { ...ui.filters, ...Object.fromEntries(Object.entries(shortcut[1]).map(([k, v]) => [k, typeof v === "function" ? v() : v])) };
+  }
+  render(true);
+}
+
+function setFilters(values) { ui.filters = { ...ui.filters, ...values }; document.activeElement?.blur(); render(true); }
+
+// Who to assign where: each filtered bird to the traps whose antenna read it
+// in the last N days (the "seen" filter's days, or 14), where it is not yet.
+function seenWindowDays() { return ui.filters.seen === "within" ? Number(ui.filters.seenDays || 14) : 14; }
+
+function assignPlan(list) {
+  const since = Date.now() / 1000 - seenWindowDays() * 86400;
+  const latched = new Set(listTraps().map((t) => t.node_id));
+  const byTrap = new Map();
+  let birdsAssigned = 0;
+  for (const b of list) {
+    if (!b.inUse.length) continue;
+    let any = false;
+    for (const [node, epoch] of Object.entries(b.seenAt)) {
+      const id = Number(node);
+      if (epoch < since || !latched.has(id) || birdWanted(b, id)) continue;
+      if (!byTrap.has(id)) byTrap.set(id, []);
+      byTrap.get(id).push(...b.inUse.map((s) => s.tag));
+      any = true;
+    }
+    if (any) birdsAssigned += 1;
+  }
+  return { byTrap, birdsAssigned };
+}
+
+function assignWhereSeen() {
+  const { byTrap, birdsAssigned } = assignPlan(filteredBirds());
+  return changeMany([...byTrap].map(([id, tags]) => ({ action: "add", node_id: id, tags })),
+    () => `${count(birdsAssigned, "individuo asignado", "individuos asignados")} a las trampas donde se vieron.`);
+}
+
+function assignPreview(byTrap) {
+  return [...byTrap].map(([id, tags]) => {
+    const t = trapById(id);
+    const now = t?.wanted?.length ?? 0;
+    return `${escapeHtml(trapShort(t || { code: trapCode(id) }))} ${now} → <span class="strong">${now + new Set(tags).size}</span> de ${trapLimit(t)}`;
+  }).join(" · ");
+}
+
 // "Todos" means birds wearing a tag a trap can read.
 const STATUS_TEST = {
   "": (b) => b.inUse.length > 0,
@@ -1370,6 +1892,7 @@ function filteredBirds() {
     && (!f.sex || b.sex === f.sex) && (!f.age || b.age === f.age)
     && (!byCapture || b.captures.some((c) => captureMatches(c, f)))
     && (!f.gap || gapOf(b) === f.gap)
+    && captureRule(b, f) && seenRule(b, f)
     && (STATUS_TEST[f.status || ""] || STATUS_TEST[""])(b)
     && matchesBird(b, f.text))
     .sort((a, b) => (b.capture_days.at(-1) || "").localeCompare(a.capture_days.at(-1) || "") || a.name.localeCompare(b.name));
@@ -1381,10 +1904,11 @@ function fullestAfterAdding(tags) {
   const adding = new Set(tags);
   const all = data.specimens?.specimens || [];
   const ids = ui.scope === "all" ? (data.overview?.traps || []).map((t) => t.node_id).concat(null) : [scopeId()];
-  return ids.map((id) => ({
-    id,
-    count: all.filter((s) => adding.has(s.tag) || (id === null ? s.all_traps : isOfInterest(s, id))).length,
-  })).sort((a, b) => b.count - a.count)[0];
+  return ids.map((id) => {
+    const n = all.filter((s) => adding.has(s.tag) || (id === null ? s.all_traps : isOfInterest(s, id))).length;
+    const limit = id === null ? interestLimit() : trapLimit(trapById(id));
+    return { id, count: n, limit, over: n - limit };
+  }).sort((a, b) => b.over - a.over)[0];
 }
 
 // Where a bird stands in each trap: what the trap itself reported, not what
@@ -1424,12 +1948,12 @@ async function markEntries(action) {
 function listStatusRows() {
   const traps = data.overview?.traps || [];
   const everywhere = birds().filter((b) => birdWanted(b, null)).length;
-  const head = `<p class="small muted" style="margin:0 0 8px">${count(everywhere, "individuo marcado", "individuos marcados")} en todas las trampas, incluidas las que se conecten después. Cada trampa admite ${interestLimit()} tags, uno por individuo.</p>`;
+  const head = `<p class="small muted" style="margin:0 0 8px">${count(everywhere, "individuo marcado", "individuos marcados")} en todas las trampas, incluidas las que se conecten después. Cada trampa admite ${interestLimit()} tags, uno por individuo (130 con firmware anterior al 7 de diciembre).</p>`;
   if (!traps.length) return `${head}<p class="muted">Ninguna trampa conectada todavía.</p>`;
   return head + traps.map((t) => {
     if (t.has_latch === false) return `<div class="line"><span class="strong">${escapeHtml(t.name)}</span><span class="muted">Solo lector</span></div>`;
     const [list, css] = t.reachable ? listNote(t) : ["Sin conexión; la recibe al conectarse", "warn"];
-    return `<div class="line"><span><a class="strong" href="#/trampa/${t.node_id}/list">${escapeHtml(t.name)}</a> · ${t.wanted?.length ?? 0} de ${interestLimit()}</span><span class="${css}">${escapeHtml(list)}</span></div>`;
+    return `<div class="line"><span><a class="strong" href="#/trampa/${t.node_id}/list">${escapeHtml(t.name)}</a> · ${t.wanted?.length ?? 0} de ${trapLimit(t)}</span><span class="${css}">${escapeHtml(list)}</span></div>`;
   }).join("");
 }
 
@@ -1603,9 +2127,11 @@ function occupancyBars(addTags) {
   const ids = ui.scope === "all" ? traps.map((t) => t.node_id).concat(null) : [scopeId()];
   const limit = interestLimit();
   if (!ids.length) return "";
+  // A trap on older firmware fills up at its own limit.
   const items = ids.map((id) => {
     const n = all.filter((s) => adding.has(s.tag) || (id === null ? s.all_traps : isOfInterest(s, id))).length;
-    return { label: id === null ? "Trampa que se conecte después" : trapName(id), value: n, text: `${n} de ${limit}` };
+    const own = id === null ? limit : trapLimit(trapById(id));
+    return { label: id === null ? "Trampa que se conecte después" : trapName(id), value: n * (limit / own), text: `${n} de ${own}` };
   });
   return `<div style="max-width:560px"><div class="small muted" style="margin-bottom:2px">${addTags.length ? "Cómo quedarían las listas si marcas" : "Cómo están las listas"}</div>${hbars(items, { max: limit, warnAbove: limit })}</div>`;
 }
@@ -1629,7 +2155,7 @@ function subjectRows(list) {
       <a href="${birdHref(b)}" style="flex:1 1 auto;min-width:0;color:inherit;text-decoration:none;padding:4px">
         <span class="strong">${escapeHtml(b.code || "Sin código")}</span> · <span class="strong italic">${escapeHtml(b.species || "Sin especie")}</span>${tags}
         <span class="mono small muted"> · ${b.inUse.length ? escapeHtml(b.inUse.map((s) => s.biomark).join(", ")) : "sin tag en uso"}${b.band_number ? ` · anillo ${escapeHtml(b.band_number)}` : ""}</span><br>
-        <span class="small muted">${days ? `Capturado ${escapeHtml(days)}` : "Sin fecha en la lista"}${where ? ` (última: ${escapeHtml(where)})` : ""} · ${count(b.times_seen, "lectura", "lecturas")}</span><br>
+        <span class="small muted">${days ? `Capturado ${escapeHtml(days)}` : "Sin fecha en la lista"}${where ? ` (última: ${escapeHtml(where)})` : ""} · ${count(b.times_seen, "lectura", "lecturas")}${b.lastSeen !== null ? ` · visto ${seenText(b)}` : ""}</span><br>
         <span class="small strong ${css}">${escapeHtml(interest)}</span> ${syncChips(b)}
       </a>
       <div class="row" style="flex:0 0 auto">${buttons.join("")}</div></div>`;
@@ -1646,8 +2172,9 @@ function renderFilterResults() {
   const adding = list.filter((b) => b.inUse.length && !wantedInScope(b)).length;
   const removing = list.filter(removableInScope).length;
   const fullest = addTags.length ? fullestAfterAdding(addTags) : null;
-  const over = fullest && fullest.count > interestLimit();
+  const over = fullest && fullest.count > fullest.limit;
   const where = fullest && (fullest.id === null ? "una trampa nueva" : trapName(fullest.id));
+  const plan = assignPlan(list);
   actions.innerHTML = `
     <div class="strong">${count(list.length, "individuo coincide", "individuos coinciden")}</div>
     <div class="row">
@@ -1655,7 +2182,9 @@ function renderFilterResults() {
       <button class="danger-outline" ${removeTags.length ? "" : "disabled"} onclick="markFiltered('remove')">Quitar ${removing} de ${escapeHtml(scopeName())}</button>
       <button class="quiet" onclick="clearFilters()">Limpiar filtros</button>
     </div>
-    ${over ? `<p class="warn small" style="margin:0">Así ${escapeHtml(where)} quedaría con ${fullest.count} de ${interestLimit()}. Afina los filtros o marca en una sola trampa.</p>` : ""}
+    ${over ? `<p class="warn small" style="margin:0">Así ${escapeHtml(where)} quedaría con ${fullest.count} de ${fullest.limit}${fullest.limit < interestLimit() ? " (firmware anterior)" : ""}. Afina los filtros o marca en una sola trampa.</p>` : ""}
+    ${plan.birdsAssigned ? `<div class="row"><button onclick="assignWhereSeen()">Asignar ${plan.birdsAssigned} a las trampas donde se vieron</button>
+      <span class="small muted">En los últimos ${seenWindowDays()} días. Así quedarían: ${assignPreview(plan.byTrap)}.</span></div>` : ""}
     ${occupancyBars(addTags)}`;
   target.innerHTML = `${subjectSummary(list, addTags)}
     <div class="card">
@@ -1712,6 +2241,7 @@ function renderIndividuos() {
       </div>
       <div class="step" style="border-top:1px solid var(--soft);padding-top:12px">
         <div class="strong">Por filtros</div>
+        <div class="row"><span class="small muted">Atajos</span>${SHORTCUTS.map((sc, i) => `<button class="chip-button" aria-pressed="${shortcutOn(sc)}" onclick="applyShortcut(${i})">${sc[0]}</button>`).join("")}</div>
         <div class="row" style="align-items:flex-end">
           ${pick("species", "Especie", species, "Todas las especies", (v) => (v === NO_SPECIES ? "Sin especie" : v))}
           ${pick("sex", "Sexo", sexes, "Cualquiera", es)}
@@ -1728,8 +2258,18 @@ function renderIndividuos() {
           ${day("from", "Capturado desde")}
           ${day("to", "Hasta")}
         </div>
+        <div class="row" style="align-items:flex-end">
+          <label style="flex:1 1 200px">Captura<select onchange="setFilters({ capture: this.value, since: this.value === 'since' && !ui.filters.since ? monthsAgo(6) : ui.filters.since })">
+            ${[["", "Cualquiera"], ["since", "Sin capturar desde…"], ["never", "Nunca recapturado"]].map(([v, text]) => `<option value="${v}" ${f.capture === v ? "selected" : ""}>${text}</option>`).join("")}</select></label>
+          ${f.capture === "since" ? `<label style="flex:1 1 160px">Desde<input type="date" value="${escapeHtml(f.since)}" onchange="setFilterValue('since', this.value)"></label>
+            <div class="row" style="flex:2 1 260px">${[[3, "3 meses"], [6, "6 meses"], [12, "1 año"]].map(([m, text]) => `<button class="chip-button" aria-pressed="${f.since === monthsAgo(m)}" onclick="setFilters({ since: monthsAgo(${m}) })">${text}</button>`).join("")}</div>` : ""}
+          <label style="flex:1 1 200px">En los comederos<select onchange="setFilters({ seen: this.value, seenSince: this.value === 'notsince' && !ui.filters.seenSince ? daysAgo(30) : ui.filters.seenSince })">
+            ${[["", "Cualquiera"], ["within", "Visto en los últimos…"], ["notsince", "No visto desde…"], ["never", "Nunca visto"]].map(([v, text]) => `<option value="${v}" ${f.seen === v ? "selected" : ""}>${text}</option>`).join("")}</select></label>
+          ${f.seen === "within" ? `<label style="flex:0 1 120px">Días<input type="number" min="1" max="3650" value="${escapeHtml(f.seenDays)}" onchange="setFilterValue('seenDays', this.value)"></label>` : ""}
+          ${f.seen === "notsince" ? `<label style="flex:1 1 160px">Desde<input type="date" value="${escapeHtml(f.seenSince)}" onchange="setFilterValue('seenSince', this.value)"></label>` : ""}
+        </div>
         <label>Buscar código CICG, biomark, anillo o especie<input value="${escapeHtml(f.text)}" oninput="setFilterValue('text', this.value)" placeholder="CICG_1441"></label>
-        <p class="small muted" style="margin:0">Proyecto, localidad y fechas son de las capturas en la base del CICG (marcaje y recapturas, con cualquier tag que haya llevado) y se cumplen en una misma captura. Para un solo día, pon la misma fecha en las dos.</p>
+        <p class="small muted" style="margin:0">Proyecto, localidad y fechas son de las capturas en la base del CICG (marcaje y recapturas, con cualquier tag que haya llevado) y se cumplen en una misma captura. Para un solo día, pon la misma fecha en las dos. "Sin capturar desde" mira su última captura en cualquier proyecto; "En los comederos", las lecturas de las antenas de las trampas.</p>
         <div id="filter-actions" class="stack" style="gap:8px"></div>
       </div>
     </div>
@@ -1756,6 +2296,313 @@ function renderIndividuos() {
 }
 
 
+// --- Listas: who each trap looks for -------------------------------------------
+// One row per individual, one box per trap. "Todas" is every trap, the ones that
+// connect later included; a dashed box is a trap that has it through "Todas".
+// Every change goes through the same routes as Individuos and can be undone.
+ui.listShow = "marked";
+ui.listText = "";
+ui.listSpecies = "";
+ui.listProject = "";
+ui.listSel = new Set();
+ui.listLimit = MAX_LISTED;
+// An open menu: { kind: "trap" | "all" | "add" | "move" | "remove", id, x, y }.
+ui.popover = null;
+
+function listTraps() { return sortedTraps().filter((t) => t.has_latch !== false); }
+
+function listBirds() {
+  const show = ui.listShow;
+  const trapId = show.startsWith("trap:") ? Number(show.slice(5)) : null;
+  return birds().filter((b) => {
+    if (show === "marked" && !birdMarked(b)) return false;
+    if (show === "all" && !b.inUse.length) return false;
+    if (show === "unmarked" && (!b.inUse.length || birdMarked(b))) return false;
+    if (show === "todas" && !b.rows.some((s) => s.all_traps)) return false;
+    if (trapId !== null && !b.rows.some((s) => isOfInterest(s, trapId))) return false;
+    if (ui.listSpecies && (b.species || NO_SPECIES) !== ui.listSpecies) return false;
+    if (ui.listProject && !b.captures.some((c) => c.project === ui.listProject)) return false;
+    return matchesBird(b, ui.listText);
+  }).sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }));
+}
+
+function selectedBirds() { return [...ui.listSel].map(birdByKey).filter(Boolean); }
+
+// "on": wanted there; "all": there because it is in "Todas"; "part": some of
+// its tags only; "off": not there; "none": wears no tag a trap can read.
+function cellState(b, nodeId) {
+  const marked = (s) => (nodeId === null ? s.all_traps : isOfInterest(s, nodeId));
+  if (!b.inUse.length) return b.rows.some(marked) ? "part" : "none";
+  if (nodeId !== null && b.inUse.every((s) => s.all_traps)) return "all";
+  if (b.inUse.every(marked)) return "on";
+  return b.inUse.some(marked) ? "part" : "off";
+}
+
+function cellHtml(b, nodeId) {
+  const state = cellState(b, nodeId);
+  const where = nodeId === null ? "todas las trampas" : trapName(nodeId);
+  const label = {
+    on: `De interés en ${where}`, all: `En ${where} por estar en "Todas"`, part: "Solo algunos de sus tags",
+    off: `No está en ${where}`, none: "Sin tag en uso",
+  }[state];
+  const mark = state === "on" || state === "all" ? "✓" : state === "part" ? "–" : "";
+  return `<button class="cell ${state}" ${state === "none" ? "disabled" : ""} onclick="toggleCell('${b.key}', ${nodeId === null ? "null" : nodeId})" title="${escapeHtml(label)}" aria-label="${escapeHtml(`${b.name}: ${label}`)}" aria-pressed="${state === "on" || state === "all"}">${mark}</button>`;
+}
+
+// Tags with where each is wanted, grouped so each group is one request.
+function groupSets(entries) {
+  const groups = new Map();
+  for (const e of entries) {
+    const key = JSON.stringify([e.all_traps, e.node_ids]);
+    if (!groups.has(key)) groups.set(key, { all_traps: e.all_traps, node_ids: e.node_ids.slice(), tags: [] });
+    groups.get(key).tags.push(e.tag);
+  }
+  return [...groups.values()];
+}
+
+// Off "Todas": each tag stays only in the traps it was given one by one.
+function leaveTodasSteps(rows) {
+  return groupSets(rows.filter((s) => s.all_traps).map((s) => ({ tag: s.tag, all_traps: false, node_ids: s.trap_ids }))).map((set) => ({ set }));
+}
+
+function toggleCell(key, nodeId) {
+  const b = birdByKey(key);
+  if (!b) return null;
+  const state = cellState(b, nodeId);
+  if (nodeId === null) {
+    if (state === "off") return changeMany([{ action: "add", node_id: null, tags: b.inUse.map((s) => s.tag) }], () => `${b.name} en todas las trampas.`);
+    return changeMany(leaveTodasSteps(b.rows), () => `${b.name} ya no está en "Todas".`);
+  }
+  const where = trapName(nodeId);
+  if (state === "off") return changeMany([{ action: "add", node_id: nodeId, tags: b.inUse.map((s) => s.tag) }], () => `${b.name} en ${where}.`);
+  const tags = b.rows.filter((s) => isOfInterest(s, nodeId)).map((s) => s.tag);
+  return changeMany([{ action: "remove", node_id: nodeId, tags }], () => `${b.name} quitado de ${where}.${state === "all" ? " Sigue en las demás trampas." : ""}`);
+}
+
+function wantedRows(nodeId) {
+  return (data.specimens?.specimens || []).filter((s) => (nodeId === null ? s.all_traps : isOfInterest(s, nodeId)));
+}
+
+async function emptyList(nodeId) {
+  ui.popover = null;
+  const rows = wantedRows(nodeId);
+  if (!rows.length) return;
+  const name = trapName(nodeId);
+  const viaAll = rows.filter((s) => s.all_traps).length;
+  const ok = await confirmAction({
+    title: `¿Vaciar la lista de ${name}?`,
+    text: `Se quitan ${count(rows.length, "tag", "tags")} de esta trampa.${viaAll ? ` ${viaAll === 1 ? 'Uno está en "Todas" y sigue' : `${viaAll} están en "Todas" y siguen`} marcado${viaAll === 1 ? "" : "s"} en las demás trampas.` : ""} Se puede deshacer.`,
+    ok: "Vaciar la lista",
+    danger: true,
+  });
+  if (!ok) return;
+  await changeMany([{ action: "remove", node_id: Number(nodeId), tags: rows.map((s) => s.tag) }], (n) => `Lista de ${name} vaciada: ${count(n, "tag quitado", "tags quitados")}.`);
+}
+
+async function emptyTodas() {
+  ui.popover = null;
+  const rows = wantedRows(null);
+  if (!rows.length) return;
+  const ok = await confirmAction({
+    title: '¿Vaciar "Todas"?',
+    text: `${count(rows.length, "tag deja", "tags dejan")} de estar en todas las trampas. Quedan solo en las trampas donde se marcaron una por una. Se puede deshacer.`,
+    ok: 'Vaciar "Todas"',
+    danger: true,
+  });
+  if (ok) await changeMany(leaveTodasSteps(rows), (n) => `"Todas" vaciada: ${count(n, "tag", "tags")}.`);
+}
+
+async function removeEverywhere() {
+  const tags = (data.specimens?.specimens || []).filter(anyMark).map((s) => s.tag);
+  if (!tags.length) return;
+  const ok = await confirmAction({
+    title: "¿Quitar todos los individuos de todas las trampas?",
+    text: `Todas las listas quedan vacías (${count(tags.length, "tag marcado", "tags marcados")}). Ninguna trampa se cierra hasta que vuelvas a marcar a alguien. Se puede deshacer.`,
+    ok: "Quitar todos",
+    danger: true,
+  });
+  if (ok) await changeMany([{ action: "remove", node_id: null, tags }], (n) => `Listas vaciadas: ${count(n, "tag quitado", "tags quitados")}.`);
+}
+
+function copyList(from, to) {
+  ui.popover = null;
+  const tags = wantedRows(from).filter((s) => !s.replaced).map((s) => s.tag);
+  return changeMany([{ action: "add", node_id: to, tags }], (n) => `${count(n, "tag copiado", "tags copiados")} de ${trapName(from)} a ${trapName(to)}.`);
+}
+
+async function replaceList(nodeId) {
+  ui.popover = null;
+  const sel = selectedBirds();
+  const add = sel.flatMap((b) => b.inUse.map((s) => s.tag));
+  const keep = new Set(add);
+  const remove = wantedRows(nodeId).map((s) => s.tag).filter((tag) => !keep.has(tag));
+  const name = trapName(nodeId);
+  const ok = await confirmAction({
+    title: `¿Reemplazar la lista de ${name}?`,
+    text: `Queda con ${sel.length === 1 ? "el individuo seleccionado" : `los ${sel.length} individuos seleccionados`}; se ${remove.length === 1 ? "quita 1 tag" : `quitan ${remove.length} tags`} que tenía. Se puede deshacer.`,
+    ok: "Reemplazar",
+  });
+  if (ok) {
+    await changeMany([{ action: "remove", node_id: Number(nodeId), tags: remove }, { action: "add", node_id: Number(nodeId), tags: add }],
+      () => `Lista de ${name}: ahora con ${sel.length === 1 ? "el seleccionado" : `los ${sel.length} seleccionados`}.`);
+  }
+}
+
+function bulkAdd(nodeId) {
+  ui.popover = null;
+  const sel = selectedBirds();
+  return changeMany([{ action: "add", node_id: nodeId, tags: sel.flatMap((b) => b.inUse.map((s) => s.tag)) }],
+    () => `${count(sel.length, "individuo", "individuos")} en ${scopeLabel(nodeId)}.`);
+}
+
+function bulkRemove(nodeId) {
+  ui.popover = null;
+  const sel = selectedBirds();
+  const tags = sel.flatMap((b) => b.rows.filter((s) => (nodeId === null ? anyMark(s) : isOfInterest(s, nodeId))).map((s) => s.tag));
+  return changeMany([{ action: "remove", node_id: nodeId, tags }], (n) => `Quitados de ${scopeLabel(nodeId)}: ${count(n, "tag", "tags")}.`);
+}
+
+// Only in that trap: off every other list, on this one.
+function bulkMove(nodeId) {
+  ui.popover = null;
+  const sel = selectedBirds();
+  return changeMany([
+    { action: "remove", node_id: null, tags: sel.flatMap((b) => b.rows.filter(anyMark).map((s) => s.tag)) },
+    { action: "add", node_id: nodeId, tags: sel.flatMap((b) => b.inUse.map((s) => s.tag)) },
+  ], () => `${count(sel.length, "individuo", "individuos")} ahora solo en ${trapName(nodeId)}.`);
+}
+
+function toggleSel(key) {
+  if (ui.listSel.has(key)) ui.listSel.delete(key); else ui.listSel.add(key);
+  render(true);
+}
+
+function selectAllListed(on) {
+  if (on) listBirds().forEach((b) => ui.listSel.add(b.key)); else ui.listSel.clear();
+  render(true);
+}
+
+function clearSel() { ui.listSel.clear(); render(true); }
+function setListValue(name, value) { ui[name] = value; ui.listLimit = MAX_LISTED; document.activeElement?.blur(); render(true); }
+function showOnly(value) { ui.popover = null; ui.listShow = value; ui.listLimit = MAX_LISTED; render(true); }
+function moreList() { ui.listLimit += MAX_LISTED * 2; render(true); }
+
+function setListText(value) {
+  ui.listText = value;
+  ui.listLimit = MAX_LISTED;
+  if ($("list-table")) $("list-table").innerHTML = listTable();
+}
+
+function openPopover(kind, id, event) {
+  event.stopPropagation();
+  const box = event.currentTarget.getBoundingClientRect();
+  const same = ui.popover && ui.popover.kind === kind && String(ui.popover.id) === String(id);
+  ui.popover = same ? null : { kind, id, x: Math.max(8, Math.min(box.left, window.innerWidth - 280)), y: box.bottom + 4 };
+  render(true);
+}
+
+document.addEventListener("click", (event) => {
+  if (ui.popover && !event.target.closest(".popover")) { ui.popover = null; render(true); }
+});
+window.addEventListener("scroll", () => { if (ui.popover) { ui.popover = null; render(true); } }, { passive: true });
+
+function popoverHtml() {
+  const p = ui.popover;
+  if (!p) return "";
+  const traps = listTraps();
+  const sel = ui.listSel.size;
+  let items = "";
+  if (p.kind === "trap") {
+    const n = wantedRows(p.id).length;
+    const others = traps.filter((t) => t.node_id !== Number(p.id));
+    items = `<button onclick="showOnly('trap:${p.id}')">Ver solo esta lista</button>
+      ${others.length ? `<div class="menu-note">Copiar esta lista a</div>${others.map((t) => `<button style="padding-left:24px" onclick="copyList(${p.id}, ${t.node_id})">${escapeHtml(t.name)}</button>`).join("")}` : ""}
+      ${sel ? `<button onclick="replaceList(${p.id})">Reemplazar con ${sel === 1 ? "el seleccionado" : `los ${sel} seleccionados`}</button>` : ""}
+      <button class="danger-text" ${n ? "" : "disabled"} onclick="emptyList(${p.id})">Vaciar esta lista (${n})</button>`;
+  } else if (p.kind === "all") {
+    const n = wantedRows(null).length;
+    items = `<button onclick="showOnly('todas')">Ver solo los de "Todas"</button>
+      <button class="danger-text" ${n ? "" : "disabled"} onclick="emptyTodas()">Vaciar "Todas" (${n})</button>`;
+  } else {
+    const run = { add: "bulkAdd", move: "bulkMove", remove: "bulkRemove" }[p.kind];
+    const everywhere = p.kind === "move" ? "" : `<button ${p.kind === "remove" ? 'class="danger-text"' : ""} onclick="${run}(null)">Todas las trampas</button>`;
+    items = everywhere + traps.map((t) => `<button ${p.kind === "remove" ? 'class="danger-text"' : ""} onclick="${run}(${t.node_id})">${escapeHtml(t.name)}</button>`).join("");
+  }
+  return `<div class="menu popover" style="position:fixed;left:${p.x}px;top:${p.y}px">${items}</div>`;
+}
+
+function listHead(t) {
+  const n = t.wanted?.length ?? 0;
+  const status = t.pending_command === "set_targets"
+    ? (t.reachable ? ["enviando…", "info"] : ["al conectarse", "warn"])
+    : t.targets_match === true ? ["en la trampa", "ok"] : t.targets_match === false ? ["se corrige sola", "warn"] : ["sin confirmar", "muted"];
+  const open = ui.popover?.kind === "trap" && String(ui.popover.id) === String(t.node_id);
+  return `<th><button class="th-trap${open ? " on" : ""}" onclick="openPopover('trap', ${t.node_id}, event)" aria-expanded="${open}" title="${escapeHtml(t.name)}"><span class="th-name">${escapeHtml(trapShort(t))} ▾</span>
+    ${t.number != null ? `<span class="th-sub mono">${escapeHtml(t.code)}</span>` : ""}<span class="th-sub ${n > trapLimit(t) ? "warn" : ""}">${n} / ${trapLimit(t)}</span><span class="th-sub ${status[1]}">${status[0]}</span></button></th>`;
+}
+
+function listTable() {
+  const traps = listTraps();
+  if (!birds().length) return '<p class="muted" style="margin:0">Importa la base del CICG (Individuos) para ver a los individuos.</p>';
+  const list = listBirds();
+  if (!list.length) return '<p class="muted" style="margin:0">Ningún individuo coincide. Cambia "Mostrar" o los filtros.</p>';
+  const shown = list.slice(0, ui.listLimit);
+  const everyone = list.every((b) => ui.listSel.has(b.key));
+  const todas = wantedRows(null).length;
+  const allOpen = ui.popover?.kind === "all";
+  const head = `<tr><th><input type="checkbox" ${everyone ? "checked" : ""} onchange="selectAllListed(this.checked)" aria-label="Seleccionar los ${list.length}" title="Seleccionar los ${list.length}"></th>
+    <th>Individuo · ${list.length}</th>
+    <th><button class="th-trap${allOpen ? " on" : ""}" onclick="openPopover('all', null, event)" aria-expanded="${allOpen}"><span class="th-name">Todas ▾</span><span class="th-sub">incl. nuevas</span><span class="th-sub">${todas} tags</span></button></th>
+    ${traps.map(listHead).join("")}<th>Último visto</th></tr>`;
+  const rows = shown.map((b) => `<tr${ui.listSel.has(b.key) ? ' class="sel"' : ""}>
+    <td><input type="checkbox" ${ui.listSel.has(b.key) ? "checked" : ""} onchange="toggleSel('${b.key}')" aria-label="Seleccionar ${escapeHtml(b.name)}"></td>
+    <td><a class="strong" href="${birdHref(b)}">${escapeHtml(b.code || b.biomark)}</a> · <span class="italic">${escapeHtml(b.species || "Sin especie")}</span><br><span class="mono small muted">${escapeHtml(b.inUse.map((s) => s.biomark).join(", ") || "sin tag en uso")}</span></td>
+    <td>${cellHtml(b, null)}</td>${traps.map((t) => `<td>${cellHtml(b, t.node_id)}</td>`).join("")}
+    <td class="small">${seenText(b)}</td></tr>`).join("");
+  const more = list.length > shown.length
+    ? `<div class="row" style="margin-top:8px"><span class="small muted">Mostrando ${shown.length} de ${list.length}.</span><button class="quiet" onclick="moreList()">Mostrar más</button></div>`
+    : "";
+  return `<table class="lists" style="min-width:${420 + traps.length * 100}px"><thead>${head}</thead><tbody>${rows}</tbody></table>${more}`;
+}
+
+function renderListas() {
+  const flock = birds();
+  const traps = listTraps();
+  // Who left the base since being selected leaves the selection.
+  for (const key of [...ui.listSel]) if (!birdByKey(key)) ui.listSel.delete(key);
+  if (ui.listShow.startsWith("trap:") && !trapById(ui.listShow.slice(5))) ui.listShow = "marked";
+  const byName = (a, b) => a[0].localeCompare(b[0]);
+  const species = tally(flock.map((b) => b.species || NO_SPECIES)).sort((a, b) => (a[0] === NO_SPECIES) - (b[0] === NO_SPECIES) || byName(a, b));
+  const projects = tally(flock.flatMap((b) => [...new Set(b.captures.map((c) => c.project).filter(Boolean))])).sort(byName);
+  const shows = [["marked", "De interés en alguna"], ["all", "Todos (con tag en uso)"], ["unmarked", "Sin marcar"], ["todas", 'En "Todas"']]
+    .concat(traps.map((t) => [`trap:${t.node_id}`, `En ${t.name}`]));
+  const marked = (data.specimens?.specimens || []).filter(anyMark).length;
+  const sel = selectedBirds();
+  $("screen").innerHTML = `
+    <div class="row between" style="align-items:flex-start">
+      <div><h1>Listas de interés</h1><p class="muted" style="margin:4px 0 0">Quién busca cada trampa. Cada casilla se marca o se quita con un toque, y todo se puede deshacer.</p></div>
+      <button class="danger-outline" ${marked ? "" : "disabled"} onclick="removeEverywhere()">Quitar todos de todas las trampas</button>
+    </div>
+    <div class="card stack" style="gap:12px">
+      <div class="row" style="align-items:flex-end">
+        <label style="flex:2 1 240px">Buscar<input value="${escapeHtml(ui.listText)}" oninput="setListText(this.value)" placeholder="código CICG, biomark, anillo o especie"></label>
+        <label style="flex:1 1 170px">Especie<select onchange="setListValue('listSpecies', this.value)">${filterOptions(species, ui.listSpecies, "Todas", (v) => (v === NO_SPECIES ? "Sin especie" : v))}</select></label>
+        <label style="flex:1 1 170px">Proyecto<select onchange="setListValue('listProject', this.value)" ${projects.length ? "" : "disabled"}>${filterOptions(projects, ui.listProject, "Cualquiera", (v) => v)}</select></label>
+        <label style="flex:1 1 200px">Mostrar<select onchange="setListValue('listShow', this.value)">${shows.map(([value, label]) => `<option value="${escapeHtml(value)}" ${ui.listShow === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></label>
+      </div>
+      <div><a href="#/individuos">+ Agregar con filtros de recaptura</a></div>
+      ${sel.length ? `<div class="bulk"><span class="strong">${count(sel.length, "seleccionado", "seleccionados")}</span>
+        <button onclick="openPopover('add', null, event)">Agregar a… ▾</button>
+        <button onclick="openPopover('move', null, event)">Mover solo a… ▾</button>
+        <button onclick="openPopover('remove', null, event)">Quitar de… ▾</button>
+        <button class="danger-outline" onclick="bulkRemove(null)">Quitar de todas</button>
+        <button style="margin-left:auto" onclick="clearSel()">Deseleccionar</button></div>` : ""}
+      <div class="scroll" id="list-table">${listTable()}</div>
+      <div class="legend"><span><span class="cell on">✓</span>en esa trampa</span><span><span class="cell all">✓</span>por estar en "Todas" (también en las que se conecten después)</span><span><span class="cell off"></span>no</span></div>
+      <p class="small muted" style="margin:0">Quitar una trampa a un individuo que está en "Todas" lo deja marcado en las demás. Cada trampa admite ${interestLimit()} tags (130 si tiene el firmware anterior al 7 de diciembre); los cambios le llegan solos a cada trampa.</p>
+    </div>
+    ${popoverHtml()}`;
+}
 
 
 // One bird's page. The record comes from /api/specimens/{tag}/detail and is
@@ -2095,9 +2942,9 @@ function announceCaptures() {
     const key = `${t.node_id}:${t.capture.at}`;
     if (sound.notified.has(key)) continue;
     sound.notified.add(key);
-    const subject = subjectByTag(t.capture.tag);
-    new Notification(`Captura en ${t.name}`, {
-      body: subject?.registered ? `${subject.cicg_id ? `${subject.cicg_id} · ` : ""}${subject.species || "Sin especie"} · ${subject.biomark}` : "Lectura desconocida",
+    const subject = t.capture.tag ? subjectByTag(t.capture.tag) : null;
+    new Notification(`${t.capture.manual ? "Cierre manual" : "Captura"} en ${t.name}`, {
+      body: !t.capture.tag ? "Sin lectura en la antena" : subject?.registered ? `${subject.cicg_id ? `${subject.cicg_id} · ` : ""}${subject.species || "Sin especie"} · ${subject.biomark}` : "Lectura desconocida",
       requireInteraction: true,
     });
   }
@@ -2108,15 +2955,16 @@ function announceCaptures() {
 function trapSwitch() {
   const o = data.overview;
   if (!o) return "";
-  const latched = (o.traps || []).filter(canCapture);
+  const pausable = (o.traps || []).filter((t) => canPause(t) && t.capturing !== null);
   if (o.paused) {
-    const done = latched.filter(confirmedPaused).length;
-    return `<div class="ts-state"><span class="dot dot-warn"></span>Trampas desactivadas</div>
-      <div class="ts-note">${latched.length ? `${done} de ${latched.length} ${latched.length === 1 ? "suelta" : "sueltas"}` : "Ninguna conectada"}</div>
-      <button class="primary" onclick="confirmResume()">Activar todas</button>`;
+    return `<div class="ts-state"><span class="dot dot-warn"></span>Trampas en pausa</div>
+      <div class="ts-note">Armadas, sin disparar</div>
+      <button class="primary" onclick="confirmResume()">Reanudar todas</button>`;
   }
-  return `<div class="ts-state"><span class="dot dot-ok"></span>Trampas activas</div>
-    <button class="danger-outline" onclick="pauseTraps()">Desactivar todas</button>`;
+  const capturing = pausable.filter((t) => t.capturing).length;
+  return `<div class="ts-state"><span class="dot ${capturing ? "dot-ok" : "dot-off"}"></span>${pausable.length ? `${capturing} de ${pausable.length} capturando` : "Trampas"}</div>
+    ${capturing < pausable.length ? '<button onclick="confirmResume()">Reanudar todas</button>' : ""}
+    ${capturing ? '<button class="danger-outline" onclick="pauseTraps()">Pausar todas</button>' : ""}`;
 }
 
 function navStatus() {
@@ -2130,28 +2978,172 @@ function navStatus() {
     <button class="switch" role="switch" aria-checked="${sound.on}" onclick="toggleCaptureSound()"><span class="switch-track"><span class="switch-thumb"></span></span>Sonido de captura</button>${soundNote}`;
 }
 
+// --- The traps in the menu ---------------------------------------------------
+// Up to 8, all of them, each with what it is doing. Past that, the ones that
+// need attention (a capture to answer, a fault, no signal), the ones the
+// operator pinned on this computer, and a search to reach any (Ctrl K).
+const NAV_ALL_MAX = 8;
+ui.navQuery = "";
+ui.navPick = 0;
+ui.navAttention = true;
+ui.navPinned = true;
+ui.navOpen = false;
+let pinnedTraps = new Set();
+try { pinnedTraps = new Set(JSON.parse(localStorage.getItem("pinnedTraps") || "[]").map(Number)); } catch (_) { /* none */ }
+
+const PIN_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.6 1.2 14.8 5.4l-1.1 1.1-.7-.3-2.6 2.6.3 2.4-1.1 1.1L7 9.7 3.1 13.6l-.7-.7L6.3 9 3.7 6.4l1.1-1.1 2.4.3 2.6-2.6-.3-.7z"/></svg>';
+
+function togglePin(id) {
+  const n = Number(id);
+  if (pinnedTraps.has(n)) pinnedTraps.delete(n); else pinnedTraps.add(n);
+  try { localStorage.setItem("pinnedTraps", JSON.stringify([...pinnedTraps])); } catch (_) { /* this visit only */ }
+  render(true);
+}
+
+function toggleNav() { ui.navOpen = !ui.navOpen; render(false); }
+
+// "Trampa 3" for the menu: the number people read, the code beside it.
+function trapShort(t) { return t.number != null ? `Trampa ${t.number}` : `Trampa ${t.code}`; }
+
+// In a few words, what the trap is doing, and the dot that goes with it.
+// `attention`: something a person has to look at.
+function trapBrief(t) {
+  if (t.capture) return { text: `se cerró ${ago(t.capture.at).toLowerCase()}`, dot: "dot-warn", attention: true };
+  if (!t.reachable) return { text: `sin señal ${ago(t.last_seen).toLowerCase()}`, dot: "dot-off", attention: true };
+  if (t.state === "fault") return { text: "con fallo", dot: "dot-warn", attention: true };
+  if (t.has_latch === false) return { text: "solo lector", dot: "dot-ok", attention: false };
+  if (!isPrepared(t)) return { text: "falta preparar", dot: "dot-off", attention: false };
+  if (t.calibrating) return { text: "en calibración", dot: "dot-warn", attention: false };
+  const pause = t.capture_supported && t.capturing === false ? " · en pausa" : "";
+  if (t.state === "armed") return { text: `armada${pause}`, dot: "dot-ok", attention: false };
+  if (t.arming) return { text: `armándose${pause}`, dot: "dot-ok", attention: false };
+  if (t.maintenance) return { text: "suelta · mantenimiento", dot: "dot-warn", attention: false };
+  if (t.state === "fired") return { text: "se soltó", dot: "dot-warn", attention: false };
+  return { text: `suelta${pause}`, dot: "dot-warn", attention: false };
+}
+
+function sortedTraps() {
+  return (data.overview?.traps || []).slice()
+    .sort((a, b) => (a.number == null) - (b.number == null) || (a.number ?? 0) - (b.number ?? 0) || a.node_id - b.node_id);
+}
+
+function navTrapItem(t) {
+  const r = route();
+  const on = r.screen === "trampa" && String(r.id) === String(t.node_id);
+  const brief = trapBrief(t);
+  return `<a class="nav-trap${on ? " on" : ""}" href="#/trampa/${t.node_id}" ${on ? 'aria-current="page"' : ""} title="${escapeHtml(t.name)}">
+    <span class="dot ${brief.dot}"></span><span>${escapeHtml(trapShort(t))}${t.number != null ? `<span class="nt-code">${escapeHtml(t.code)}</span>` : ""}</span>
+    <span class="nt-state">${escapeHtml(brief.text)}</span></a>`;
+}
+
+function navTraps() {
+  const traps = sortedTraps();
+  if (!traps.length) return "";
+  if (traps.length <= NAV_ALL_MAX) return `<div class="nav-section">Trampas</div>${traps.map(navTrapItem).join("")}`;
+  const attention = traps.filter((t) => trapBrief(t).attention);
+  const pinned = traps.filter((t) => pinnedTraps.has(t.node_id));
+  const section = (key, title, list, empty) => `<button class="nav-section" onclick="ui.${key} = !ui.${key}; render(false)" aria-expanded="${ui[key]}">${ui[key] ? "▾" : "▸"} ${title} · ${list.length}</button>
+    ${ui[key] ? (list.length ? list.map(navTrapItem).join("") : `<div class="nt-state" style="padding:0 10px 6px;font-size:12px;color:#B9C4BE">${empty}</div>`) : ""}`;
+  return `<div class="nav-section">Ir a una trampa</div>
+    <div class="nav-search"><input id="nav-trap-search" value="${escapeHtml(ui.navQuery)}" placeholder="Número, código o lugar" oninput="onNavSearch(this.value)" onfocus="onNavSearch(this.value)" onblur="setTimeout(hideNavResults, 200)" onkeydown="navSearchKey(event)" aria-label="Ir a una trampa" autocomplete="off"><span class="kbd">Ctrl K</span>
+      <div id="nav-results"></div></div>
+    ${section("navAttention", "Necesitan atención", attention, "Ninguna.")}
+    ${section("navPinned", "Fijadas", pinned, "Fija una desde la búsqueda o desde su página.")}`;
+}
+
+function navMatches() {
+  const q = ui.navQuery.trim().toLowerCase();
+  if (!q) return [];
+  return sortedTraps().filter((t) => [trapShort(t), t.code, String(t.number ?? ""), t.place || "", trapBrief(t).text]
+    .some((v) => v.toLowerCase().includes(q)));
+}
+
+// Floats over the page, wider than the menu, under the search box.
+function navResults() {
+  const input = $("nav-trap-search");
+  if (!input || document.activeElement !== input || !ui.navQuery.trim()) return "";
+  const box = input.getBoundingClientRect();
+  const place = `style="left:${box.left}px;top:${box.bottom + 4}px;width:${Math.min(380, window.innerWidth - box.left - 8)}px"`;
+  const found = navMatches();
+  if (!found.length) return `<div class="nav-results" ${place}><div class="nr-group">Ninguna trampa coincide</div></div>`;
+  ui.navPick = Math.min(ui.navPick, found.length - 1);
+  const groups = new Map();
+  found.slice(0, 30).forEach((t, i) => {
+    const place = t.place || "Sin lugar";
+    if (!groups.has(place)) groups.set(place, []);
+    groups.get(place).push([t, i]);
+  });
+  return `<div class="nav-results" ${place}>${[...groups].map(([place, rows]) => `<div class="nr-group">${escapeHtml(place)} · ${count(rows.length, "trampa", "trampas")}</div>${rows.map(([t, i]) => {
+    const brief = trapBrief(t);
+    return `<div class="nr-row${i === ui.navPick ? " on" : ""}"><a href="#/trampa/${t.node_id}" onclick="ui.navQuery = ''"><span class="dot ${brief.dot}"></span>${escapeHtml(trapShort(t))} <span class="mono small muted">${escapeHtml(t.code)}</span><span class="nr-state">${escapeHtml(brief.text)}</span></a>
+      <button class="pin${pinnedTraps.has(t.node_id) ? " on" : ""}" onclick="togglePin(${t.node_id})" title="${pinnedTraps.has(t.node_id) ? "Quitar de fijadas" : "Fijar en el menú"}" aria-label="${pinnedTraps.has(t.node_id) ? "Quitar de fijadas" : "Fijar en el menú"}">${PIN_ICON}</button></div>`;
+  }).join("")}`).join("")}<div class="nr-group" style="text-transform:none;letter-spacing:0">Busca por número, código, lugar o estado ("sin señal"). ↑ ↓ para moverte, Enter para abrir.</div></div>`;
+}
+
+function hideNavResults() {
+  if (document.activeElement?.id !== "nav-trap-search" && $("nav-results")) $("nav-results").innerHTML = "";
+}
+
+function onNavSearch(value) {
+  ui.navQuery = value;
+  ui.navPick = 0;
+  $("nav-results").innerHTML = navResults();
+}
+
+function navSearchKey(event) {
+  const found = navMatches();
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    ui.navPick = Math.max(0, Math.min(found.length - 1, ui.navPick + (event.key === "ArrowDown" ? 1 : -1)));
+    $("nav-results").innerHTML = navResults();
+  } else if (event.key === "Enter" && found[ui.navPick]) {
+    location.hash = `#/trampa/${found[ui.navPick].node_id}`;
+    ui.navQuery = "";
+    event.target.blur();
+  } else if (event.key === "Escape") {
+    ui.navQuery = "";
+    event.target.value = "";
+    $("nav-results").innerHTML = "";
+    event.target.blur();
+  }
+}
+
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && $("nav-trap-search")) {
+    event.preventDefault();
+    ui.navOpen = true;
+    $("nav").classList.add("open");
+    $("nav-trap-search").focus();
+  }
+});
+
 function render(force) {
   renderBanners();
   announceCaptures();
   const r = route();
   document.querySelectorAll("nav a[data-nav]").forEach((a) => {
     const name = a.dataset.nav;
-    const on = name === r.screen || (r.screen === "trampa" && name === "inicio")
-      || (r.screen === "individuo" && name === "individuos");
+    const on = name === r.screen || (r.screen === "individuo" && name === "individuos") || (r.screen === "firmware" && name === "estacion");
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
+  $("nav").classList.toggle("open", ui.navOpen);
+  $("nav-toggle").setAttribute("aria-expanded", String(ui.navOpen));
   $("trap-switch").innerHTML = trapSwitch();
+  // Not while someone types in the menu's search: it would lose what they typed.
+  if (document.activeElement?.id !== "nav-trap-search") $("nav-traps").innerHTML = navTraps();
   $("nav-status").innerHTML = navStatus();
   $("nav-version").textContent = data.update?.current || data.station?.version || "";
   if (!force && isEditing()) return;
   if (r.screen === "trampa") renderTrampa(r.id, r.tab);
   else if (r.screen === "individuos") renderIndividuos();
+  else if (r.screen === "listas") renderListas();
   else if (r.screen === "individuo") renderIndividuo(r.id);
   else if (r.screen === "visitas") renderVisitas();
   else if (r.screen === "capturas") renderCapturas();
   else if (r.screen === "bitacora") renderBitacora();
   else if (r.screen === "estacion") renderEstacion();
+  else if (r.screen === "firmware") renderFirmware();
   else renderInicio();
 }
 
@@ -2169,6 +3161,405 @@ async function refresh(force) {
   render(force === true);
 }
 
+// --- Firmware over USB ------------------------------------------------------
+// A trap or the gateway plugged into this computer gets the newest firmware
+// the station has (from GitHub, or a .zip someone chose). The station copies
+// the board's memory (calibration, list, capture mode) before writing and
+// checks it byte for byte after (adapters/firmware_update.py). When the
+// station cannot tell which port is the gateway's (the link is down and
+// nothing it remembers matches), nothing is recognised on its own:
+// recognising resets the board, and that board could be the gateway.
+const fwState = { view: null, ports: null, boards: {}, order: [], job: null, timer: null, chosen: {}, loading: false, told: null };
+const FW_KIND = { trap: "trampa", gateway: "gateway" };
+
+function fwVersion(v) { return String(v || "").replace(/^v/, ""); }
+
+// A firmware's version as the operator reads it: no leading "v" (a release
+// build says "0.2.0-rc12", an older one "v0.2.0-rc11"), and a bench build's
+// `git describe` in words.
+function fwVersionText(v) {
+  const text = fwVersion(v);
+  let m = text.match(/^(.+)-\d+-g([0-9a-f]{7,})(-dirty)?$/);
+  if (m) return `${m[1]} + cambios locales (${m[2]})`;
+  m = text.match(/^([0-9a-f]{7,})(-dirty)?$/);
+  if (m) return `compilación local (${m[1]})`;
+  m = text.match(/^(.+)-dirty$/);
+  if (m) return `${m[1]} + cambios locales`;
+  return text;
+}
+
+function fwPackages(kind) {
+  return (fwState.view?.packages || []).filter((p) => p.kind === kind && p.compatible);
+}
+
+async function loadFirmware() {
+  try {
+    fwState.view = await api("/api/firmware");
+    fwState.job = fwState.view.job;
+  } catch (error) {
+    toast(error.message, { error: true });
+  }
+  if (route().screen === "firmware" && !isEditing()) render(true);
+}
+
+async function pollFirmwarePorts() {
+  if (route().screen !== "firmware") {
+    clearInterval(fwState.timer);
+    fwState.timer = null;
+    return;
+  }
+  let answer;
+  try { answer = await api("/api/firmware/ports"); } catch (_) { return; }
+  fwState.ports = answer;
+  const present = new Set(answer.ports.map((p) => p.device));
+  for (const device of Object.keys(fwState.boards)) if (!present.has(device)) delete fwState.boards[device];
+  // A board that just appeared is recognised on its own; one that failed
+  // waits for "Reintentar" instead of being reset every 2 s. Only when the
+  // station knows which port is the gateway's: otherwise it could be any.
+  if (fwState.job?.state !== "running" && answer.gateway_known) {
+    for (const p of answer.ports) if (!p.gateway && !p.in_use && !fwState.boards[p.device]) probeBoard(p.device);
+  }
+  if (!isEditing()) render(true);
+}
+
+function startFirmwarePolling() {
+  if (fwState.timer) return;
+  fwState.timer = setInterval(pollFirmwarePorts, 2000);
+  pollFirmwarePorts();
+}
+
+async function probeBoard(device) {
+  fwState.boards[device] = { probing: true };
+  try {
+    fwState.boards[device] = await api("/api/firmware/probe", jsonBody("POST", { device }));
+  } catch (error) {
+    fwState.boards[device] = { error: error.message };
+  }
+  if (route().screen === "firmware" && !isEditing()) render(true);
+}
+
+function retryProbe(index) { probeBoard(fwState.order[index]); render(true); }
+
+async function onFirmwareJob() {
+  let job;
+  try { job = await api("/api/firmware/job"); } catch (_) { return; }
+  fwState.job = job;
+  if (job && job.state !== "running") {
+    const board = fwState.boards[job.device];
+    if (job.state === "done" && board?.mac && board.mac === job.mac) {
+      // It has the new firmware now: show it, and its memory as the update
+      // left it, without resetting it again.
+      board.firmware = { ...(board.firmware || {}), version: job.version, built: "" };
+      board.layout = "actual";
+      board.updated = { kept: job.kept || [], added: job.added || [] };
+      board.kind = job.kind;
+      board.kind_why = `se le acaba de instalar el firmware de ${FW_KIND[job.kind]}`;
+    }
+    if (fwState.told !== job.id) {
+      fwState.told = job.id;
+      toast(job.message || "", { error: job.state === "failed" });
+      refresh();
+    }
+  }
+  if (route().screen === "firmware" && !isEditing()) render(true);
+}
+
+function fwPackageSelect(id, kind, chosen) {
+  const packages = fwPackages(kind);
+  if (!packages.length) return "";
+  const pick = packages.some((p) => p.file === chosen) ? chosen : packages[0].file;
+  return `<label style="flex:1 1 220px">Firmware<select id="${id}">${packages.map((p) => `<option value="${escapeHtml(p.file)}" ${p.file === pick ? "selected" : ""}>${escapeHtml(p.version)}${p.source === "github" ? " (GitHub)" : " (archivo)"}</option>`).join("")}</select></label>`;
+}
+
+function fwNoPackage(kind) {
+  return `<p class="warn small" style="margin:0">No hay firmware de ${FW_KIND[kind]} en la estación todavía: búscalo en GitHub o elige un .zip (abajo).</p>`;
+}
+
+function boardTitle(b) {
+  const known = trapById(b.node_id);
+  if (known) return `${known.name} · ${known.code}`;
+  return `Placa sin registrar · código ${trapCode(b.node_id)}`;
+}
+
+const FW_BOARD_KIND = { trap: "Trampa", gateway: "Gateway" };
+
+function boardMemory(b) {
+  if (b.updated) {
+    const kept = b.updated.kept.length ? `Se conservó: ${b.updated.kept.join(", ")}` : "No tenía memoria que conservar";
+    return b.updated.added.length ? `${kept} · Nueva: ${b.updated.added.join(", ")} (la trampa pasa ahí su lista al arrancar)` : kept;
+  }
+  return b.memory.length ? b.memory.join(", ") : "Ninguna: la placa está vacía";
+}
+
+function boardCard(index, device, b, target) {
+  const port = `<div class="small muted mono">${escapeHtml(device)}</div>`;
+  if (!b) {
+    return `<div class="card stack" style="gap:8px">${port}<div class="muted">Sin reconocer.</div>
+      <div class="row"><button onclick="retryProbe(${index})">Reconocer</button></div></div>`;
+  }
+  if (b.probing) return `<div class="card stack" style="gap:6px">${port}<div class="muted">Reconociendo la placa… se reinicia un momento.</div></div>`;
+  if (b.error) {
+    return `<div class="card stack" style="gap:8px">${port}<div class="warn">${escapeHtml(b.error)}</div>
+      <div class="row"><button onclick="retryProbe(${index})">Reintentar</button></div></div>`;
+  }
+  const firmware = b.firmware ? `${fwVersionText(b.firmware.version)}${b.firmware.built ? ` (compilado ${b.firmware.built})` : ""}` : "Sin firmware del CICG";
+  const why = b.kind_why ? b.kind_why[0].toUpperCase() + b.kind_why.slice(1) : "";
+  const kindNote = b.kind
+    ? `<p class="small muted" style="margin:0">${escapeHtml(FW_BOARD_KIND[b.kind])}: ${escapeHtml(b.kind_why)}.</p>`
+    : `<p class="small warn" style="margin:0">No se sabe si es una trampa o la gateway. ${escapeHtml(why)}.</p>`;
+  const lines = [
+    ["Qué es", b.kind ? FW_BOARD_KIND[b.kind] : "Sin identificar"],
+    ["Firmware que tiene", firmware],
+    [b.updated ? "Memoria" : "Memoria que se conserva", boardMemory(b)],
+    ["MAC", b.mac],
+  ];
+  if (b.kind === "gateway") {
+    return `<div class="card stack" style="gap:10px">
+      <div>${port}<h3 style="margin:2px 0 0">Gateway</h3></div>
+      <div>${lines.map(([k, v]) => `<div class="line"><span class="muted">${k}</span><span>${escapeHtml(v)}</span></div>`).join("")}</div>
+      ${kindNote}
+      <p class="small" style="margin:0">Es la gateway: no se le instala firmware de trampa. Se actualiza en <a href="#fw-gateway" onclick="document.getElementById('fw-gateway')?.scrollIntoView(); return false">Actualizar la gateway</a>.</p></div>`;
+  }
+  const packages = fwPackages("trap");
+  const chosen = fwState.chosen[device] || packages[0]?.file;
+  const pkg = packages.find((p) => p.file === chosen) || packages[0];
+  const same = pkg && b.firmware && fwVersion(b.firmware.version) === fwVersion(pkg.version);
+  const wrong = target && Number(target.node_id) !== b.node_id;
+  const busy = fwState.job?.state === "running";
+  return `<div class="card stack" style="gap:10px">
+    <div>${port}<h3 style="margin:2px 0 0">${escapeHtml(boardTitle(b))}</h3></div>
+    ${wrong ? `<div class="banner banner-warn"><div>Esta no es ${escapeHtml(target.name)}: es ${escapeHtml(boardTitle(b))}.</div></div>` : ""}
+    <div>${lines.map(([k, v]) => `<div class="line"><span class="muted">${k}</span><span>${escapeHtml(v)}</span></div>`).join("")}</div>
+    ${kindNote}
+    ${b.layout === "anterior" && b.kind === "trap" ? '<p class="small muted" style="margin:0">Firmware anterior al 7 de diciembre: al arrancar con el nuevo, la trampa pasa su lista de interés a su propia partición, sola.</p>' : ""}
+    ${packages.length
+      ? `<div class="row" style="align-items:flex-end">${fwPackageSelect(`fw-pkg-${index}`, "trap", chosen).replace("<select", `<select onchange="fwState.chosen[fwState.order[${index}]] = this.value; render(true)"`)}
+          <button class="${b.kind === "trap" ? "primary" : ""}" ${busy ? "disabled" : ""} onclick="updateBoard(${index})">${b.kind ? (same ? "Reinstalar" : "Actualizar a") : "Instalar firmware de trampa"} ${escapeHtml(pkg.version)}</button></div>`
+      : fwNoPackage("trap")}
+    ${!b.kind && fwPackages("gateway").length
+      ? `<div class="row"><button ${busy ? "disabled" : ""} onclick="updateUnknownAsGateway(${index})">Es la gateway: actualizarla como gateway</button></div>`
+      : ""}
+  </div>`;
+}
+
+// A board that says nothing about itself, which the operator says is the
+// gateway (the gateway from before 0.2.0-rc12 says nothing): from then on
+// the station knows it by its MAC.
+async function updateUnknownAsGateway(index) {
+  const device = fwState.order[index];
+  const b = fwState.boards[device];
+  const pkg = fwPackages("gateway")[0];
+  if (!b?.mac || !pkg) return;
+  const ok = await confirmAction({
+    title: `¿Instalar el firmware de gateway ${pkg.version} en esta placa?`,
+    text: `La estación no puede saber si es la gateway (${b.kind_why}). Si es una trampa, dejará de capturar y de oírse hasta volver a escribirle el firmware de trampa. Su memoria se respalda antes y se comprueba después. Tarda 1 a 2 minutos: no desconectes el cable.`,
+    ok: "Es la gateway: instalar",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    fwState.job = await api("/api/firmware/update", jsonBody("POST", { device, file: pkg.file, mac: b.mac, unknown_ok: true }));
+  } catch (error) {
+    toast(error.message, { error: true });
+    return;
+  }
+  render(true);
+}
+
+async function updateBoard(index) {
+  const device = fwState.order[index];
+  const b = fwState.boards[device];
+  const file = $(`fw-pkg-${index}`)?.value;
+  const pkg = fwPackages("trap").find((p) => p.file === file);
+  if (!b?.mac || !pkg || b.kind === "gateway") return;
+  const known = trapById(b.node_id);
+  const who = known ? known.name : `la placa ${trapCode(b.node_id)}`;
+  const unknown = !b.kind;
+  const ok = await confirmAction({
+    title: unknown ? `¿Instalar firmware de trampa en una placa sin identificar?` : `¿Instalar el firmware ${pkg.version} en ${who}?`,
+    text: (unknown
+      ? `La estación no puede saber si esta placa es una trampa o la gateway (${b.kind_why}). Si es la gateway, quedará como trampa y la estación dejará de oír a las trampas hasta volver a escribirle el firmware de gateway con tools/banco.sh. Sigue solo si sabes que es una trampa. `
+      : "")
+      + "Primero se copia su memoria (calibración, lista de interés, modo de captura) a un respaldo; después se escribe el firmware y se comprueba que la memoria quedó igual. Tarda unos 2 minutos: no desconectes el cable mientras tanto. Es el firmware de las trampas de PCB (CICG Feeder Trap v0.1).",
+    ok: unknown ? "Es una trampa: instalar" : "Instalar",
+    danger: unknown,
+  });
+  if (!ok) return;
+  try {
+    fwState.job = await api("/api/firmware/update", jsonBody("POST", { device, file, mac: b.mac, unknown_ok: unknown }));
+  } catch (error) {
+    toast(error.message, { error: true });
+    return;
+  }
+  render(true);
+}
+
+function trapUsbSection(target) {
+  const ports = fwState.ports?.ports.filter((p) => !p.gateway);
+  fwState.order = (ports || []).map((p) => p.device);
+  const steps = `<ol class="small" style="margin:0;padding-left:20px">
+      <li>Conecta ${target ? escapeHtml(target.name) : "la trampa"} a este computador con un cable USB de datos (algunos cables solo cargan).</li>
+      <li>La estación la reconoce sola y muestra qué firmware tiene.</li>
+      <li>Revisa que sea la trampa correcta y dale Actualizar. Su calibración y su lista no se borran.</li></ol>`;
+  if (!ports) return `${steps}<p class="muted" style="margin:0">Buscando puertos…</p>`;
+  if (!ports.length) {
+    return `${steps}<p class="muted" style="margin:0">No hay ninguna placa conectada por USB${fwState.ports?.gateway_device ? " fuera de la gateway" : ""}.</p>`;
+  }
+  const unsure = fwState.ports.gateway_known ? "" : `<div class="banner banner-warn"><div>La estación no está conectada a la gateway y no sabe cuál de estos puertos es el suyo, así que no reconoce ninguna placa sola (reconocer la reinicia un momento). Dale Reconocer a la trampa.</div></div>`;
+  return `${steps}${unsure}${ports.map((p, index) => boardCard(index, p.device, fwState.boards[p.device], target)).join("")}`;
+}
+
+// The gateway's port: the one the station knows (connected, chosen in
+// Estación, or remembered), else a board recognised here as the gateway.
+function fwGatewayTarget() {
+  const device = fwState.ports?.gateway_device || fwState.view?.gateway_device;
+  if (device) return { device, mac: null, connected: !!fwState.ports?.gateway_connected };
+  const found = Object.entries(fwState.boards).find(([, b]) => b?.kind === "gateway");
+  return found ? { device: found[0], mac: found[1].mac, connected: false, recognised: true } : null;
+}
+
+function gatewayUsbSection() {
+  const target = fwGatewayTarget();
+  if (!target) {
+    const known = fwState.ports ? fwState.ports.gateway_known : true;
+    return known
+      ? '<p style="margin:0">La gateway no está conectada a la estación. Conéctala y elige su puerto en <a href="#/estacion">Estación › Gateway</a>.</p>'
+      : '<p style="margin:0">La estación no sabe cuál puerto es la gateway. Dale Reconocer arriba al puerto que creas que es: si es la gateway, se puede actualizar desde ahí. O elige su puerto en <a href="#/estacion">Estación › Gateway</a>.</p>';
+  }
+  const device = target.device;
+  const packages = fwPackages("gateway");
+  const busy = fwState.job?.state === "running";
+  const state = target.connected ? "" : target.recognised ? " (reconocida aquí)" : " (sin conexión ahora)";
+  return `<div class="line"><span class="muted">Puerto de la gateway</span><span><span class="mono">${escapeHtml(device)}</span>${state}</span></div>
+    ${packages.length
+      ? `<div class="row" style="align-items:flex-end">${fwPackageSelect("fw-gateway-pkg", "gateway", fwState.chosen.gateway).replace("<select", '<select onchange="fwState.chosen.gateway = this.value"')}
+          <button class="primary" ${busy ? "disabled" : ""} onclick="updateGateway()">Actualizar la gateway</button></div>`
+      : fwNoPackage("gateway")}
+    <p class="small muted" style="margin:0">Mientras se escribe (1 a 2 minutos) la estación no oye a las trampas; ellas siguen capturando y guardando en su SD, y lo que no llegó se recupera después.</p>`;
+}
+
+async function updateGateway() {
+  const target = fwGatewayTarget();
+  const file = $("fw-gateway-pkg")?.value;
+  const pkg = fwPackages("gateway").find((p) => p.file === file);
+  if (!target || !pkg) return;
+  const { device, mac } = target;
+  const ok = await confirmAction({
+    title: `¿Instalar el firmware ${pkg.version} en la gateway?`,
+    text: "La estación suelta el puerto de la gateway, copia su memoria a un respaldo, escribe el firmware, comprueba la memoria y vuelve a conectarse. Durante 1 a 2 minutos no se oye a las trampas. No desconectes la gateway mientras tanto.",
+    ok: "Instalar",
+  });
+  if (!ok) return;
+  try {
+    fwState.job = await api("/api/firmware/update", jsonBody("POST", { device, file, mac }));
+  } catch (error) {
+    toast(error.message, { error: true });
+    return;
+  }
+  render(true);
+}
+
+function firmwareJobCard() {
+  const j = fwState.job;
+  if (!j) return "";
+  const who = j.kind === "gateway" ? "la gateway" : (j.node_id != null ? (trapById(j.node_id)?.name || `la placa ${trapCode(j.node_id)}`) : "la trampa");
+  const pct = Math.round((j.progress || 0) * 100);
+  const notes = (j.notes || []).map((n) => `<p class="small muted" style="margin:0">${escapeHtml(n)}</p>`).join("");
+  const backup = j.backup ? `<p class="small muted" style="margin:0">Respaldo de su memoria: <span class="mono">${escapeHtml(j.backup)}</span></p>` : "";
+  if (j.state === "running") {
+    return `<section class="card stack" style="gap:10px" aria-live="polite">
+      <h2 style="margin:0">Actualizando ${escapeHtml(who)} a ${escapeHtml(j.version)}</h2>
+      <div class="strong">${escapeHtml(j.phase)}…</div>
+      <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span class="bar-fill" style="width:${pct}%"></span></div>
+      <div class="small muted">${pct} % · no desconectes el cable</div>${notes}</section>`;
+  }
+  const ok = j.state === "done";
+  return `<section class="card stack" style="gap:8px">
+    <h2 style="margin:0" class="${ok ? "ok" : "warn"}">${ok ? "Listo" : "No se pudo"}: ${escapeHtml(who)}${j.before ? ` (tenía ${escapeHtml(fwVersionText(j.before))})` : ""}</h2>
+    <p style="margin:0">${escapeHtml(j.message || "")}</p>${notes}${backup}</section>`;
+}
+
+function firmwareCatalogSection() {
+  const v = fwState.view;
+  if (!v) return '<p class="muted" style="margin:0">Cargando…</p>';
+  const row = (kind, label) => {
+    const p = v.newest?.[kind];
+    const text = p ? `${p.version}${p.source === "github" ? " · de GitHub" : " · de un archivo"}${p.built ? ` · compilado ${p.built}` : ""}` : "Ninguno todavía";
+    return `<div class="line"><span class="muted">${label}</span><span class="${p ? "strong" : "muted"}">${escapeHtml(text)}</span></div>`;
+  };
+  const checked = v.checked_at ? `Revisado en GitHub: ${dateTime(v.checked_at)}.` : "Todavía no se ha buscado en GitHub.";
+  const skipped = (v.skipped || []).map((s) => `<p class="small warn" style="margin:0">Hay firmware de ${FW_KIND[s.kind]} ${escapeHtml(s.version)}, pero necesita la estación ${escapeHtml(s.min_station)} o más nueva: actualiza la estación primero.</p>`).join("");
+  return `${row("trap", "Trampas")}${row("gateway", "Gateway")}
+    <p class="small ${v.check_error ? "warn" : "muted"}" style="margin:0">${escapeHtml(v.check_error || checked)}</p>${skipped}
+    <div class="row"><button onclick="checkFirmware()">Buscar en GitHub</button>
+      <label class="button file-button">Usar un archivo .zip<input class="hidden-file" type="file" accept=".zip" onchange="uploadFirmware(this)"></label></div>
+    <p class="small muted" style="margin:0">Lo que se descarga queda en <span class="mono">${escapeHtml(v.folder)}</span>: sirve también sin internet.</p>`;
+}
+
+async function checkFirmware() {
+  toast("Buscando firmware en GitHub…");
+  try {
+    fwState.view = await api("/api/firmware/check", { method: "POST" });
+  } catch (error) {
+    toast(error.message, { error: true });
+    return;
+  }
+  const v = fwState.view;
+  if (v.check_error) toast(v.check_error, { error: true });
+  else toast(`Trampas: ${v.newest.trap?.version || "ninguno"}. Gateway: ${v.newest.gateway?.version || "ninguno"}.`);
+  render(true);
+}
+
+async function uploadFirmware(input) {
+  const file = input.files[0];
+  if (!file) return;
+  try {
+    fwState.view = await api("/api/firmware/upload", { method: "POST", body: file });
+    toast(`${file.name} quedó en la estación.`);
+  } catch (error) {
+    toast(error.message, { error: true });
+  }
+  input.value = "";
+  render(true);
+}
+
+function renderFirmware() {
+  const r = route();
+  if (!fwState.view && !fwState.loading) {
+    fwState.loading = true;
+    loadFirmware().finally(() => { fwState.loading = false; });
+  }
+  startFirmwarePolling();
+  const target = r.id === "trampa" && r.tab ? trapById(r.tab) : null;
+  const section = (id, title, body) => `<section class="card stack" id="${id}" style="gap:12px"><h2 style="margin:0">${title}</h2>${body}</section>`;
+  const trap = section("fw-trampa", target ? `Actualizar ${escapeHtml(target.name)} por USB` : "Actualizar una trampa por USB", trapUsbSection(target));
+  const gateway = section("fw-gateway", "Actualizar la gateway", gatewayUsbSection());
+  $("screen").innerHTML = `
+    <h1>Firmware</h1>
+    <div class="stack narrow">
+      ${firmwareJobCard()}
+      ${r.id === "gateway" ? gateway + trap : trap + gateway}
+      ${section("fw-versiones", "Firmware disponible", firmwareCatalogSection())}
+    </div>`;
+}
+
+function firmwareStationSection() {
+  const legacy = (data.overview?.traps || []).filter((t) => t.capture_supported === false).length;
+  return `<p style="margin:0">Una trampa o la gateway se actualizan conectándolas por USB a este computador. Su memoria (calibración, lista de interés) se respalda antes y se comprueba después.</p>
+    ${legacy ? `<p class="small warn" style="margin:0">${count(legacy, "trampa tiene", "trampas tienen")} el firmware anterior al 7 de diciembre: sin pausa, sin cerrar a mano y con listas de hasta 130.</p>` : ""}
+    <div class="row"><a class="button primary" href="#/firmware">Actualizar una trampa</a><a class="button" href="#/firmware/gateway">Actualizar la gateway</a></div>`;
+}
+
+function firmwareCard(t) {
+  const [text, css] = t.capture_supported === false
+    ? ["Anterior al 7 de diciembre: sin pausa, sin cerrar a mano, lista de hasta 130", "warn"]
+    : t.capture_supported ? ["Con pausa y cierre a mano", "ok"] : ["Sin datos todavía", "muted"];
+  return `<div class="card stack" style="gap:8px">
+    <div class="line" style="border-top:0"><span class="muted">Firmware</span><span class="${css}">${escapeHtml(text)}</span></div>
+    <div class="row"><a class="button" href="#/firmware/trampa/${t.node_id}">Actualizar por USB</a></div>
+    <p class="small muted" style="margin:0">Se conecta la trampa a este computador con un cable USB. La calibración y la lista se conservan.</p></div>`;
+}
+
 // --- Estación: this station's own settings and data -------------------------
 // Only what is set once in a while or read rarely. Arming, marking and
 // deactivating the traps are the day's work and stay where they happen.
@@ -2182,14 +3573,14 @@ function gatewaySection() {
     : `<span class="warn strong">Sin conexión</span>${g.last_error ? `: ${escapeHtml(g.last_error)}` : ""}`;
   const listed = g.ports.some((p) => p.device === g.configured);
   const option = (value, label) => `<option value="${escapeHtml(value)}" ${g.configured === value ? "selected" : ""}>${escapeHtml(label)}</option>`;
-  const options = [option("auto", "Automático (el único puerto USB)")]
+  const options = [option("auto", "Automático (el único puerto USB, o el de la gateway que la estación ya conoce)")]
     .concat(g.ports.map((p) => option(p.device, `${p.device}${p.description ? ` · ${p.description}` : ""}${p.usb ? "" : " (no es USB)"}`)))
     .concat(g.configured && g.configured !== "auto" && !listed ? [option(g.configured, `${g.configured} (no está conectado)`)] : []);
   return `<div>${state}</div>
     <div class="row" style="align-items:flex-end">
       <label style="flex:1 1 280px">Puerto de la gateway<select id="gateway-port">${options.join("")}</select></label>
       <button onclick="chooseGatewayPort()">Usar este puerto</button></div>
-    <p class="small muted" style="margin:0">Se prueba de inmediato y la estación lo recuerda la próxima vez que la abras. "Automático" sirve cuando la gateway es lo único conectado por USB; con varias placas conectadas, elige el puerto.</p>`;
+    <p class="small muted" style="margin:0">Se prueba de inmediato y la estación lo recuerda la próxima vez que la abras. "Automático" toma el único puerto USB; con varias placas conectadas, toma el de la gateway si ya la oyó antes por ese puerto (el mismo conector USB del computador). Si no la encuentra, elige el puerto.</p>`;
 }
 
 function soundSection() {
@@ -2205,6 +3596,52 @@ function soundSection() {
       ${permission === "default" ? '<button onclick="askNotifications()">Permitir notificaciones</button>' : ""}</div>
     <p class="small ${notes[1]}" style="margin:0">Notificaciones del sistema: ${notes[0]}</p>
     <p class="small muted" style="margin:0">La campana suena cada 6 s mientras una captura espera respuesta. Se recuerda en este computador.</p>`;
+}
+
+function autoPauseSection() {
+  const local = data.overview?.auto_pause_local ?? null;
+  const traps = (data.overview?.traps || []).filter((t) => canPause(t) && t.capture_supported);
+  const synced = traps.filter((t) => t.pause_at_local === local).length;
+  // Firmware from before 7 Dec has no pause: say so rather than let
+  // "every trap pauses on its own" read as covering them.
+  const legacy = (data.overview?.traps || []).filter((t) => canCapture(t) && t.capture_supported === false).length;
+  const legacyNote = legacy ? ` ${legacy === 1 ? "Una trampa tiene" : `${legacy} trampas tienen`} firmware anterior y no se ${legacy === 1 ? "pausa sola" : "pausan solas"}: actualízalas para que lo hagan.` : "";
+  const resume = local !== null ? (data.overview?.auto_resume_local ?? null) : null;
+  const pauseText = `${legacy && !traps.length ? "Las trampas con el firmware nuevo se pausan solas" : "Cada trampa se pausa sola"} a las ${escapeHtml(local || "")}, aunque la estación esté apagada: ${legacy && !traps.length ? "siguen armadas y dejan" : "sigue armada y deja"} de dispararse.`;
+  const resumeText = resume !== null
+    ? ` La estación las reanuda a las ${escapeHtml(resume)}; si está apagada a esa hora, las reanuda al abrirla, si todavía no son las ${escapeHtml(local)}. Una trampa que pauses a mano después de las ${escapeHtml(resume)} queda en pausa hasta el día siguiente.`
+    : " Reanudar es a mano; si la reanudas después de esa hora, sigue capturando hasta el día siguiente.";
+  return `<button class="switch switch-light" role="switch" aria-checked="${local !== null}" onclick="setAutoPause(${local === null})"><span class="switch-track"><span class="switch-thumb"></span></span>Pausar todas las trampas cada día</button>
+    ${local !== null ? `<button class="switch switch-light" role="switch" aria-checked="${resume !== null}" onclick="setAutoResume(${resume === null})"><span class="switch-track"><span class="switch-thumb"></span></span>Reanudarlas solas cada día</button>
+    <form onsubmit="event.preventDefault(); saveAutoPause()" class="row" style="align-items:flex-end">
+      <label style="flex:0 1 160px">Pausar a las<input id="auto-pause-time" type="time" value="${escapeHtml(local)}" required></label>
+      ${resume !== null ? `<label style="flex:0 1 160px">Reanudar a las<input id="auto-resume-time" type="time" value="${escapeHtml(resume)}" required></label>` : ""}
+      <button>Guardar</button></form>` : ""}
+    <p class="small muted" style="margin:0">${local !== null ? pauseText + resumeText : "Las trampas no se pausan solas."}${traps.length ? ` ${synced} de ${traps.length} ya ${traps.length === 1 ? "tiene" : "tienen"} esta hora de pausa.` : ""}${local !== null ? legacyNote : ""}</p>`;
+}
+
+async function setAutoPause(enabled, time) {
+  const localTime = enabled ? (time || data.overview?.auto_pause_local || "17:00") : null;
+  await act("/api/settings/auto-pause", jsonBody("PUT", { enabled, local_time: localTime }),
+    enabled ? `Pausa automática a las ${localTime}.` : "Pausa automática apagada.");
+}
+
+// The hour the station resumes the traps: the researchers' morning. Off
+// means by hand, as before.
+async function setAutoResume(on) {
+  const local = data.overview?.auto_pause_local || "17:00";
+  const resume = on ? (data.overview?.auto_resume_local || "05:00") : null;
+  await act("/api/settings/auto-pause", jsonBody("PUT", { enabled: true, local_time: local, resume_local_time: resume }),
+    on ? `Las trampas se reanudan solas a las ${resume}.` : "Reanudar vuelve a ser a mano.");
+}
+
+async function saveAutoPause() {
+  const local = $("auto-pause-time").value;
+  const resumeInput = $("auto-resume-time");
+  const body = { enabled: true, local_time: local };
+  if (resumeInput) body.resume_local_time = resumeInput.value;
+  await act("/api/settings/auto-pause", jsonBody("PUT", body),
+    resumeInput ? `Pausa a las ${local}, reanudar a las ${resumeInput.value}.` : `Pausa automática a las ${local}.`);
 }
 
 async function askNotifications() {
@@ -2287,6 +3724,8 @@ function renderEstacion() {
     <h1>Estación</h1>
     <div class="stack narrow">
       ${section("gateway", "Gateway", gatewaySection())}
+      ${section("firmware", "Firmware de trampas y gateway", firmwareStationSection())}
+      ${section("pausa", "Pausa automática", autoPauseSection())}
       ${section("avisos", "Aviso de captura", soundSection())}
       ${section("datos", "Datos", dataSection())}
       ${section("reloj", "Reloj", clockSection())}
@@ -2304,6 +3743,14 @@ async function chooseGatewayPort() {
 window.addEventListener("hashchange", () => {
   ui.showBirdVisits = false;
   ui.editBird = false;
+  // A phone's menu closes once it took you somewhere; menus and edits close too.
+  ui.navOpen = false;
+  ui.navQuery = "";
+  ui.listMenu = null;
+  ui.bulkMenu = null;
+  ui.editLocation = null;
+  ui.moveOpen = false;
+  ui.locDraft = {};
   const r = route();
   if (r.screen === "gateway") { location.hash = "#/estacion"; return; }
   if (r.screen === "estacion") refresh(true); else render(true);
@@ -2312,7 +3759,12 @@ window.addEventListener("hashchange", () => {
 
 
 
-new EventSource("/api/events").onmessage = () => refresh();
+new EventSource("/api/events").onmessage = (event) => {
+  let message = null;
+  try { message = JSON.parse(event.data); } catch (_) { /* not JSON: just refresh */ }
+  if (message?.type === "firmware_job") { onFirmwareJob(); return; }
+  refresh();
+};
 refresh(true);
 setInterval(refresh, 5000);
 </script>

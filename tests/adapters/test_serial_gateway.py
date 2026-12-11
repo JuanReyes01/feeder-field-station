@@ -21,6 +21,7 @@ import serial
 
 from feeder_station.adapters.serial_gateway import (
     DeviceConfig,
+    PortIdentity,
     SerialGateway,
     SerialPort,
     device_config_for,
@@ -56,6 +57,8 @@ class _ListedPort:
     device: str
     vid: int | None
     pid: int | None
+    serial_number: str | None = None
+    location: str | None = None
 
 
 BY_ID_ENTRIES = [("usb-Silicon_Labs_CP2102-if00", "/dev/ttyUSB3")]
@@ -120,7 +123,7 @@ def test_auto_does_not_guess_between_several_ports() -> None:
     assert _auto(ports) is None
     reason = unresolved_reason(DeviceConfig(auto=True), lambda: ports)
     assert "COM4, COM7" in reason
-    assert "--serial-device COM4" in reason
+    assert "Estación › Gateway" in reason
 
 
 def test_auto_with_no_port_says_to_connect_the_gateway() -> None:
@@ -347,3 +350,160 @@ def test_record_payload_error_is_counted_separately_from_decode_errors() -> None
 
     assert gateway.link_state.payload_errors == 1
     assert gateway.link_state.decode_errors == 0
+
+
+def test_suspend_closes_the_port_until_resume_and_says_why() -> None:
+    """The gateway's own firmware update needs its port: the station lets
+    go of it, stays off it, and takes it back when told."""
+    import threading
+
+    opened: list[_FakePort] = []
+
+    def open_port(device: str) -> _FakePort:
+        opened.append(_FakePort())
+        return opened[-1]
+
+    gateway = SerialGateway(DeviceConfig(explicit_path="/dev/ttyUSB0"), open_port=open_port)
+    assert gateway.ensure_connected()
+    stop = threading.Event()
+
+    def gateway_thread() -> None:
+        while not stop.is_set():
+            if not gateway.ensure_connected(stop=stop.is_set):
+                return
+            gateway.read_frames()
+
+    worker = threading.Thread(target=gateway_thread, daemon=True)
+    worker.start()
+    assert gateway.suspend("Actualizando el firmware de la gateway", timeout=2.0)
+    assert opened[0].closed
+    state = gateway.link_state
+    assert (state.connected, state.last_error) == (False, "Actualizando el firmware de la gateway")
+    assert gateway.suspended == "Actualizando el firmware de la gateway"
+    assert len(opened) == 1  # stays off the port meanwhile
+
+    gateway.resume()
+    for _ in range(200):
+        if gateway.link_state.connected:
+            break
+        threading.Event().wait(0.01)
+    assert gateway.link_state.connected
+    assert len(opened) == 2
+    stop.set()
+    worker.join(timeout=3)
+
+
+# --- remembering the gateway's port ---------------------------------------------
+
+# Juan's bench: the gateway on a CP2102 that says "0001", like every CP2102,
+# and a trap's DevKit on a CH340 with no serial number at all.
+GATEWAY_PORT = _ListedPort("/dev/ttyUSB0", 0x10C4, 0xEA60, serial_number="0001", location="1-2:1.0")
+TRAP_PORT = _ListedPort("/dev/ttyUSB1", 0x1A86, 0x7523, location="1-1:1.0")
+GATEWAY_FRAME = b"\x02\x01\x00"  # any COBS block: the station heard something
+
+
+def _remembered() -> PortIdentity:
+    identity = PortIdentity.of(GATEWAY_PORT)
+    assert identity is not None
+    return identity
+
+
+def test_the_port_a_frame_arrives_on_is_remembered_as_the_gateways() -> None:
+    saved: list[PortIdentity] = []
+    port = _FakePort(to_read=GATEWAY_FRAME)
+    gateway = SerialGateway(
+        DeviceConfig(auto=True),
+        open_port=lambda device: port,
+        list_ports=lambda: [GATEWAY_PORT],
+        on_identity=saved.append,
+    )
+    assert gateway.ensure_connected()
+    assert not gateway.heard
+    assert len(gateway.read_frames()) == 1
+    assert gateway.heard
+    assert saved == [_remembered()]
+    assert saved[0].as_dict() == {
+        "vid": 0x10C4,
+        "pid": 0xEA60,
+        "serial_number": "0001",
+        "location": "1-2:1.0",
+        "device": "/dev/ttyUSB0",
+    }
+    assert PortIdentity.from_dict(saved[0].as_dict()) == saved[0]
+
+
+def test_a_port_nothing_arrives_on_is_not_remembered() -> None:
+    saved: list[PortIdentity] = []
+    gateway = SerialGateway(
+        DeviceConfig(auto=True),
+        open_port=lambda device: _FakePort(to_read=b"I (312) boot: ESP-IDF"),
+        list_ports=lambda: [TRAP_PORT],
+        on_identity=saved.append,
+    )
+    assert gateway.ensure_connected()
+    gateway.read_frames()
+    assert saved == [] and not gateway.heard
+
+
+def test_auto_picks_the_remembered_gateway_among_several_ports() -> None:
+    ports = [TRAP_PORT, GATEWAY_PORT]
+    config = DeviceConfig(auto=True)
+    found = resolve_device(
+        config, by_id_entries=list, list_ports=lambda: ports, remembered=_remembered()
+    )
+    assert found == "/dev/ttyUSB0"
+    # The gateway came back as /dev/ttyUSB2 in the same socket: still it.
+    moved = replace(GATEWAY_PORT, device="/dev/ttyUSB2")
+    found = resolve_device(
+        config, by_id_entries=list, list_ports=lambda: [TRAP_PORT, moved], remembered=_remembered()
+    )
+    assert found == "/dev/ttyUSB2"
+
+
+def test_a_chip_default_serial_alone_does_not_make_a_port_the_gateway() -> None:
+    # Another CP2102 "0001" in another socket: not the remembered gateway.
+    other = _ListedPort("/dev/ttyUSB3", 0x10C4, 0xEA60, serial_number="0001", location="1-4:1.0")
+    assert not _remembered().matches(other)
+    # A serial number that is the board's own is enough, in any socket.
+    own = PortIdentity(0x0403, 0x6001, serial_number="A50285BI", location="1-2:1.0")
+    assert own.matches(_ListedPort("/dev/ttyUSB5", 0x0403, 0x6001, "A50285BI", "1-9:1.0"))
+    assert not own.matches(_ListedPort("/dev/ttyUSB5", 0x0403, 0x6001, "B11111", "1-9:1.0"))
+
+
+def test_known_port_while_the_link_is_down() -> None:
+    def gateway_with(ports: list[_ListedPort], config: DeviceConfig) -> SerialGateway:
+        return SerialGateway(config, list_ports=lambda: ports, remembered=_remembered())
+
+    auto = DeviceConfig(auto=True)
+    # The remembered gateway is plugged in: that port, known.
+    assert gateway_with([TRAP_PORT, GATEWAY_PORT], auto).known_port() == ("/dev/ttyUSB0", True)
+    # A port is listed but none is the remembered gateway: cannot tell.
+    assert gateway_with([TRAP_PORT], auto).known_port() == (None, False)
+    # No USB port at all: certainly not plugged in.
+    assert gateway_with([], auto).known_port() == (None, True)
+    # Nothing remembered and two ports: cannot tell.
+    nothing = SerialGateway(auto, list_ports=lambda: [TRAP_PORT, GATEWAY_PORT])
+    assert nothing.known_port() == (None, False)
+    # A configured port is the gateway's even while it is down.
+    fixed = gateway_with([TRAP_PORT], DeviceConfig(explicit_path="/dev/serial/by-id/gw"))
+    assert fixed.known_port() == ("/dev/serial/by-id/gw", True)
+
+
+def test_known_port_while_connected_and_while_suspended() -> None:
+    gateway = SerialGateway(
+        DeviceConfig(explicit_path="/dev/ttyUSB0"),
+        open_port=lambda device: _FakePort(),
+        list_ports=lambda: [GATEWAY_PORT, TRAP_PORT],
+    )
+    assert gateway.ensure_connected()
+    assert gateway.known_port() == ("/dev/ttyUSB0", True)
+    gateway._suspended_device = "/dev/ttyUSB0"  # what suspend() records
+    gateway._suspended = "Actualizando el firmware de la gateway"
+    gateway._disconnect("Actualizando el firmware de la gateway")
+    assert gateway.known_port() == ("/dev/ttyUSB0", True)
+
+
+def test_from_dict_ignores_what_is_not_an_identity() -> None:
+    assert PortIdentity.from_dict(None) is None
+    assert PortIdentity.from_dict({"vid": "x"}) is None
+    assert PortIdentity.from_dict({"vid": 0x10C4, "pid": None}) == PortIdentity(0x10C4, None)

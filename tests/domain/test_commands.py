@@ -89,3 +89,27 @@ def test_resend_backoff_is_capped_at_the_default_heartbeat_interval_not_30s() ->
 
     assert command.due_for_resend(NOW + timedelta(seconds=299.0)) is False
     assert command.due_for_resend(NOW + timedelta(seconds=300.0)) is True
+
+
+def test_a_split_list_part_way_out_is_due_now_and_sent_ends_the_round() -> None:
+    """2026-12-07: a long SET_TARGETS goes out a few parts per pass. While a
+    round is part-way out the rest is due at once -- the backoff is for
+    resending a whole round, not for finishing one -- and `sent()` closes
+    the round."""
+    from datetime import UTC, datetime, timedelta
+
+    from feeder_station.domain.commands import Command, CommandKind
+
+    t0 = datetime(2026, 12, 7, tzinfo=UTC)
+    command = Command(kind=CommandKind.SET_TARGETS, targets_version=2).sent(t0)
+    assert not command.due_for_resend(t0)
+
+    part_way = command.parts_out(4)
+    assert part_way.parts_sent == 4
+    assert part_way.attempts == command.attempts
+    assert part_way.due_for_resend(t0)
+
+    done = part_way.sent(t0 + timedelta(seconds=10))
+    assert done.parts_sent == 0
+    assert done.attempts == command.attempts + 1
+    assert not done.due_for_resend(t0 + timedelta(seconds=10))

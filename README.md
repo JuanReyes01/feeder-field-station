@@ -77,10 +77,13 @@ uv run pytest -q               # the tests
 Open `http://<the station's address>:8000` from a phone on the same network.
 
 Which port the gateway is on: `--serial-device` when given; otherwise the
-port last chosen in the interface (the "Gateway" screen, saved next to the
+port last chosen in the interface (Estación › Gateway, saved next to the
 database as `<db>.settings.json`); otherwise `auto`, the one USB serial port
 there is. With several boards plugged in (the bench: gateway plus a trap on
-USB) `auto` does not guess: choose the port on the Gateway screen, or pass
+USB) `auto` takes the port it last heard the gateway on -- the same USB
+chip and either the board's own serial number or the same USB socket,
+remembered in the settings file when the first frame arrives -- and
+otherwise does not guess: choose the port in Estación › Gateway, or pass
 `--serial-device /dev/ttyUSB0` / `COM3`.
 
 ## The executable (Windows and Linux)
@@ -122,6 +125,29 @@ the LAN, for phones) and SmartScreen warns that the file is unsigned:
 NTP status, the station checks its clock against a time server (SNTP)
 before it hands time to the traps.
 
+**Firmware for the traps and the gateway.** The station installs it over
+USB from its Firmware screen (`adapters/firmware_update.py`,
+`adapters/esp_flasher.py` on esptool, `domain/firmware.py`): plug a trap
+into this computer, the station recognises it (port, MAC, which trap, which
+firmware) and writes the newest package it has. Packages come from the
+releases of `feeder-node-firmware` (public; `FirmwareTrampa-<v>.zip`,
+`FirmwareGateway-<v>.zip`), downloaded into `CICG/firmware` so they also
+work offline, or from a .zip the operator picks. Firmware and station are
+versioned apart; a package names the oldest station that understands it and
+a newer one is not offered. Nothing is ever written over a board's data
+partitions (calibration, capture mode, the list of interest): the station
+refuses a package that would, copies that memory to
+`CICG/respaldos/firmware/` before writing and compares it byte for byte
+after. Updating the gateway closes the station's own link to it for the
+minute it takes. Trap firmware never goes onto the gateway, nor the other
+way round: each board says what it is (its firmware's header from
+0.2.0-rc12 on, a MAC the station has updated as its gateway, or a trap's
+namespaces in its NVS), a board that says nothing needs the operator's
+word, and while the station cannot tell which port is the gateway's (link
+down, nothing remembered matches) the screen recognises no board on its
+own. On Linux the user needs the `dialout` group, as for the gateway
+itself.
+
 To cut a release:
 
 1. Set `__version__` in `src/feeder_station/__init__.py` (`0.3.0`, or
@@ -154,6 +180,8 @@ src/feeder_station/
   adapters/clock.py    DS3231 / NTP trust (SNTP off Linux), and the gate on
                        TIME_SYNC
   adapters/export.py   the event record copied to removable media
+  adapters/firmware_update.py  trap/gateway firmware: GitHub catalog, USB
+                       update with memory backup and check (esp_flasher.py)
   config.py            values that must not be literals inside other modules
   app.py               HTTP routes and Server-Sent Events; the page itself is
                        static/index.html

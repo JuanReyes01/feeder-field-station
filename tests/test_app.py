@@ -662,11 +662,14 @@ def test_the_armar_button_is_present_again() -> None:
 def test_the_desarmar_button_is_still_present() -> None:
     """Standing a trap down remotely stays possible -- the release drops
     the servo without recording a capture -- so Desarmar was never at
-    risk of the same removal Armar briefly went through.
+    risk of the same removal Armar briefly went through. Called "Soltar
+    para mantenimiento" since 2026-12-07, behind a confirmation, now that
+    pausing a trap no longer releases it.
     """
     html = STATIC_INDEX_PATH.read_text(encoding="utf-8")
-    assert 'onclick="disarm(' in html
-    assert ">Desarmar para mantenimiento<" in html
+    assert 'onclick="confirmMaintenance(' in html
+    assert "await disarm(id)" in html
+    assert ">Soltar para mantenimiento<" in html
     assert 'onclick="testFire(' in html
 
 

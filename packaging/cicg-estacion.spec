@@ -14,10 +14,15 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 a = Analysis(
     [os.path.join(SPECPATH, "run_station.py")],
     # static/index.html is read from next to app.py at import time.
-    datas=collect_data_files("feeder_station"),
+    # esptool loads its flasher stubs (targets/stub_flasher/*/*.json) from
+    # files next to its code: the firmware update over USB needs them.
+    datas=collect_data_files("feeder_station")
+    + collect_data_files("esptool")
+    + collect_data_files("esp_pylib"),
     # uvicorn picks its protocol, loop and lifespan modules by name at
-    # runtime, so the static import graph never sees them.
-    hiddenimports=collect_submodules("uvicorn"),
+    # runtime, so the static import graph never sees them; esptool picks
+    # each chip's module the same way.
+    hiddenimports=collect_submodules("uvicorn") + collect_submodules("esptool.targets"),
     excludes=["tkinter"],
 )
 pyz = PYZ(a.pure)

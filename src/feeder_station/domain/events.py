@@ -41,6 +41,10 @@ OPERATOR_CAPTURE_ACKNOWLEDGED = 0x103
 # own docstring for why this is unconditional, unlike `Registry.fault()`'s
 # named-refusal cancellation.
 OPERATOR_CANCEL_COMMAND = 0x104
+# Capture mode and the manual close (docs/protocol/messages.md, 2026-12-07):
+# an operator pausing or resuming a trap, and closing it from the app.
+OPERATOR_SET_CAPTURE = 0x105
+OPERATOR_CLOSE = 0x106
 STATION_TIME_SYNC_WITHHELD = 0x200
 
 
@@ -178,9 +182,15 @@ def _node_epoch_of(decoded: object) -> int | None:
     return None
 
 
+_NO_TAG = bytes(payloads.TAG_BYTES)
+
+
 def _tag_of(decoded: object) -> bytes | None:
     if isinstance(decoded, payloads.Visit | payloads.Captured):
-        return decoded.tag
+        # Seven zero bytes are a manual close with no tag read just before it
+        # (CLOSE_NOW, messages.md 2026-12-07): no animal, so no tag stored --
+        # never a "specimen 00000000000000" in the activity view.
+        return None if decoded.tag == _NO_TAG else decoded.tag
     return None
 
 
@@ -210,6 +220,18 @@ def _json_safe(value: object) -> object:
     if isinstance(value, tuple) and all(isinstance(item, bytes) for item in value):
         return [item.hex() for item in value]
     return value
+
+
+def fault_detail_text(detail: object) -> str | None:
+    """A FAULT's ``detail`` as text. It is stored hex-encoded
+    (:func:`_json_safe`), and the trap writes plain ASCII there ("armando",
+    "sin calibrar")."""
+    if not isinstance(detail, str) or not detail:
+        return None
+    try:
+        return bytes.fromhex(detail).decode("ascii", errors="replace") or None
+    except ValueError:
+        return detail
 
 
 def tags_from_fields(fields: Mapping[str, object]) -> tuple[bytes, ...] | None:

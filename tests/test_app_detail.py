@@ -166,7 +166,7 @@ def test_a_version_7_database_gains_the_capture_record(tmp_path: Path) -> None:
     conn = sqlite3.connect(path)
     version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     conn.close()
-    assert version == str(SCHEMA_VERSION) == "9"
+    assert version == str(SCHEMA_VERSION) == "10"
 
 
 def test_the_visits_summary_covers_the_whole_period(tmp_path: Path) -> None:

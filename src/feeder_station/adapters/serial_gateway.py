@@ -12,9 +12,18 @@ back under the same ``/dev/ttyUSBn`` name.
 2. ``/dev/serial/by-id/*`` matching a configured substring.
 3. VID:PID through ``serial.tools.list_ports``.
 4. Automatic: the one USB serial port there is, on any OS (``COM3`` on
-   Windows). Several, or none, is not guessed at: the link stays down and
+   Windows). With several, the one that matches the gateway the station
+   last heard (:class:`PortIdentity`, kept in the settings next to the
+   database); otherwise nothing is guessed at: the link stays down and
    ``last_error`` says which ports it saw.
 5. Nothing matched: the link is down. The gateway never pretends otherwise.
+
+**Remembering the gateway.** The first frame that arrives on a newly opened
+port proves it is the gateway's: its USB identity (VID:PID, serial number,
+the USB socket it is plugged into) is remembered then (``on_identity``), and
+:meth:`SerialGateway.known_port` uses it to say which port is the gateway
+even while the link is down -- so the Firmware screen never takes the
+gateway for a trap (adapters/firmware_update.py).
 
 **Reconnect.** A ``SerialException`` on open, read, or write closes the port,
 marks the link down, and backs off: 1, 2, 4, 8, 16, 30 seconds, capped at 30.
@@ -26,17 +35,20 @@ test instead of real seconds.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import serial
 import serial.tools.list_ports
 
 from feeder_station.domain.serial_framing import DELIMITER, FrameStream, cobs_encode
+
+logger = logging.getLogger(__name__)
 
 # exploration.md and messages.md do not pin a baud rate for the ESP32's
 # USB-CDC link; a virtual COM port ignores it in practice, but pyserial's API
@@ -58,11 +70,87 @@ class SerialPort(Protocol):
 
 
 class ListedPort(Protocol):
-    """The subset of ``serial.tools.list_ports_common.ListPortInfo`` used here."""
+    """The subset of ``serial.tools.list_ports_common.ListPortInfo`` used
+    here. ``serial_number`` and ``location`` are read with ``getattr``: a
+    port listed without them is simply not recognised by them."""
 
     device: str
     vid: int | None
     pid: int | None
+
+
+# A serial number this short is a USB chip's default, shared by every board
+# that carries it (a CP2102 says "0001"): it does not tell two boards apart.
+_MIN_UNIQUE_SERIAL = 6
+
+
+def _unique_serial(serial_number: str | None) -> bool:
+    return serial_number is not None and len(serial_number.strip()) >= _MIN_UNIQUE_SERIAL
+
+
+@dataclass(frozen=True)
+class PortIdentity:
+    """How to know the gateway's USB port again, whatever name the OS gives
+    it next time: the USB chip (VID:PID) plus either a serial number that
+    is the board's own, or the USB socket it is plugged into (``location``,
+    e.g. ``1-2:1.0``; the same socket and the same kind of chip). A chip
+    default serial such as a CP2102's "0001" does not count on its own."""
+
+    vid: int
+    pid: int | None
+    serial_number: str | None = None
+    location: str | None = None
+    device: str | None = None  # where it was last seen, for the operator
+
+    def matches(self, port: ListedPort) -> bool:
+        if port.vid != self.vid or port.pid != self.pid:
+            return False
+        serial_number = getattr(port, "serial_number", None)
+        if _unique_serial(self.serial_number) and serial_number == self.serial_number:
+            return True
+        location = getattr(port, "location", None)
+        return self.location is not None and location == self.location
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "vid": self.vid,
+            "pid": self.pid,
+            "serial_number": self.serial_number,
+            "location": self.location,
+            "device": self.device,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> PortIdentity | None:
+        """None for anything that is not one (a settings file from an older
+        station, or edited by hand)."""
+        if not isinstance(raw, Mapping):
+            return None
+        vid, pid = raw.get("vid"), raw.get("pid")
+        if not isinstance(vid, int) or not (pid is None or isinstance(pid, int)):
+            return None
+
+        def text(key: str) -> str | None:
+            value = raw.get(key)
+            return value if isinstance(value, str) and value else None
+
+        return cls(vid, pid, text("serial_number"), text("location"), text("device"))
+
+    @classmethod
+    def of(cls, port: ListedPort) -> PortIdentity | None:
+        if port.vid is None:
+            return None
+        return cls(
+            port.vid,
+            port.pid,
+            getattr(port, "serial_number", None) or None,
+            getattr(port, "location", None) or None,
+            port.device,
+        )
+
+    def recognisable(self) -> bool:
+        """Whether this identity can tell the port apart at all."""
+        return _unique_serial(self.serial_number) or self.location is not None
 
 
 @dataclass(frozen=True)
@@ -111,11 +199,13 @@ def resolve_device(
     *,
     by_id_entries: Callable[[], Iterable[tuple[str, str]]] = _default_by_id_entries,
     list_ports: Callable[[], Iterable[ListedPort]] = _default_list_ports,
+    remembered: PortIdentity | None = None,
 ) -> str | None:
     """The 4-step device-resolution order, evaluated fresh every call.
 
     Returns the resolved device path, or ``None`` when nothing matches
-    (step 4 — the link is down).
+    (step 4 — the link is down). ``remembered`` only decides between
+    several USB ports in automatic mode.
     """
     if config.explicit_path is not None:
         return config.explicit_path
@@ -131,11 +221,22 @@ def resolve_device(
                 return port.device
 
     if config.auto:
-        candidates = usb_serial_ports(list_ports)
-        if len(candidates) == 1:
-            return candidates[0]
+        listed = [port for port in list_ports() if port.vid is not None]
+        if len(listed) == 1:
+            return listed[0].device
+        return remembered_port(remembered, listed)
 
     return None
+
+
+def remembered_port(remembered: PortIdentity | None, listed: Iterable[ListedPort]) -> str | None:
+    """The one listed port that is the remembered gateway, or None when none
+    is, or when more than one could be (two boards with the same chip in
+    sockets the station cannot tell apart)."""
+    if remembered is None:
+        return None
+    matches = sorted(port.device for port in listed if remembered.matches(port))
+    return matches[0] if len(matches) == 1 else None
 
 
 AUTO_DEVICE = "auto"
@@ -185,8 +286,8 @@ def unresolved_reason(config: DeviceConfig, list_ports: Callable[[], Iterable[Li
         return "no hay ningún puerto USB: conecta la gateway"
     shown = ", ".join(candidates)
     return (
-        f"hay varios puertos USB ({shown}): deja conectada solo la gateway, "
-        f"o arranca la estación con --serial-device {candidates[0]}"
+        f"hay varios puertos USB ({shown}) y la estación no reconoce la gateway entre "
+        "ellos: elige su puerto en Estación › Gateway, o deja conectada solo la gateway"
     )
 
 
@@ -233,6 +334,8 @@ class SerialGateway:
         clock: Callable[[], float] = time.time,
         by_id_entries: Callable[[], Iterable[tuple[str, str]]] = _default_by_id_entries,
         list_ports: Callable[[], Iterable[ListedPort]] = _default_list_ports,
+        remembered: PortIdentity | None = None,
+        on_identity: Callable[[PortIdentity], None] | None = None,
     ) -> None:
         self._config = config
         self._open_port = open_port
@@ -263,6 +366,19 @@ class SerialGateway:
         # after the commit"). Only `write_frame` needs this: reads happen on
         # the gateway thread alone.
         self._write_lock = threading.Lock()
+        # Set while something else needs the port (the gateway's own
+        # firmware update, adapters/firmware_update.py): the port stays
+        # closed, with this as the reason, until resume().
+        self._suspended: str | None = None
+        self._released = threading.Event()
+        # The port it was on when suspend() closed it: still the gateway's.
+        self._suspended_device: str | None = None
+        # The gateway's USB identity, as last proven by a frame arriving
+        # (module docstring). ``_heard``: a frame arrived since this port
+        # was opened.
+        self._remembered = remembered
+        self._on_identity = on_identity
+        self._heard = False
 
     @property
     def config(self) -> DeviceConfig:
@@ -287,6 +403,75 @@ class SerialGateway:
             (port.device, str(getattr(port, "description", "") or ""), port.vid is not None)
             for port in sorted(self._list_ports(), key=lambda listed: listed.device)
         ]
+
+    def suspend(self, reason: str, *, timeout: float = 5.0) -> bool:
+        """Close the port and keep it closed until :meth:`resume`, so another
+        program can open it. Safe from any thread: the gateway thread
+        closes it within its 1 s read timeout. True once it is closed."""
+        self._released.clear()
+        with self._config_lock:
+            if self._suspended is None:
+                self._suspended_device = self._device
+            self._suspended = reason
+        self._wake.set()
+        return self._released.wait(timeout)
+
+    def resume(self) -> None:
+        with self._config_lock:
+            self._suspended = None
+            self._suspended_device = None
+        self._last_error = None
+        self._wake.set()
+
+    @property
+    def remembered(self) -> PortIdentity | None:
+        return self._remembered
+
+    @property
+    def heard(self) -> bool:
+        """A frame has arrived since the open port was opened: it really is
+        the gateway's (automatic mode opens the only USB port there is,
+        which can be a trap's while the gateway is unplugged)."""
+        return self._port is not None and self._heard
+
+    def known_port(self) -> tuple[str | None, bool]:
+        """Which port is the gateway's, connected or not, and whether the
+        station can tell at all. ``(None, True)``: it knows the gateway is
+        not plugged in. ``(None, False)``: the link is down and nothing says
+        which of the ports it is (automatic mode, with nothing remembered
+        that matches) -- any of them could be the gateway."""
+        if self._port is not None and self._device is not None:
+            return self._device, True
+        with self._config_lock:
+            if self._suspended is not None and self._suspended_device is not None:
+                return self._suspended_device, True
+            config = self._pending_config or self._config
+        if not config.auto:
+            return (
+                resolve_device(
+                    config, by_id_entries=self._by_id_entries, list_ports=self._list_ports
+                ),
+                True,
+            )
+        listed = [port for port in self._list_ports() if port.vid is not None]
+        found = remembered_port(self._remembered, listed)
+        if found is not None:
+            return found, True
+        return None, not listed
+
+    @property
+    def suspended(self) -> str | None:
+        return self._suspended
+
+    def _hold_if_suspended(self) -> bool:
+        """On the gateway thread: close the port while suspended."""
+        if self._suspended is None:
+            return False
+        if self._port is not None or not self._released.is_set():
+            self._disconnect(self._suspended)
+            self._released.set()
+        self._last_error = self._suspended
+        return True
 
     def _apply_pending_config(self) -> bool:
         with self._config_lock:
@@ -325,8 +510,34 @@ class SerialGateway:
     def resolve(self) -> str | None:
         """Run the 4-step resolution fresh — never cache it across calls."""
         return resolve_device(
-            self._config, by_id_entries=self._by_id_entries, list_ports=self._list_ports
+            self._config,
+            by_id_entries=self._by_id_entries,
+            list_ports=self._list_ports,
+            remembered=self._remembered,
         )
+
+    def _remember_port(self) -> None:
+        """A frame arrived on this port: it is the gateway's. Remember how
+        to recognise it, and say so if that changed."""
+        self._heard = True
+        device = self._device
+        if device is None:
+            return
+        try:
+            listed = list(self._list_ports())
+        except Exception:  # listing ports must never take the link down
+            logger.debug("could not list serial ports", exc_info=True)
+            return
+        found = next((port for port in listed if _same_port(port.device, device)), None)
+        identity = PortIdentity.of(found) if found is not None else None
+        if identity is None or not identity.recognisable() or identity == self._remembered:
+            return
+        self._remembered = identity
+        if self._on_identity is not None:
+            try:
+                self._on_identity(identity)
+            except Exception:  # a settings file that will not save is not a link error
+                logger.warning("could not save the gateway's port", exc_info=True)
 
     def connect_once(self) -> bool:
         """Resolve and open the port exactly once. No sleep, no retry."""
@@ -344,6 +555,7 @@ class SerialGateway:
         self._device = device
         self._since = self._clock()
         self._last_error = None
+        self._heard = False
         return True
 
     def _disconnect(self, error: str | None) -> None:
@@ -372,6 +584,10 @@ class SerialGateway:
         while not stop():
             if self._apply_pending_config():
                 attempt = 0
+            if self._hold_if_suspended():
+                self._sleep(1.0)
+                attempt = 0
+                continue
             if self.connect_once():
                 return True
             delay = BACKOFF_SCHEDULE_S[min(attempt, len(BACKOFF_SCHEDULE_S) - 1)]
@@ -390,6 +606,8 @@ class SerialGateway:
         """
         if self._apply_pending_config():
             return []
+        if self._hold_if_suspended():
+            return []
         if self._port is None:
             return []
         try:
@@ -401,6 +619,8 @@ class SerialGateway:
             return []
         blocks = self._frame_stream.feed(chunk)
         self._frames_in += len(blocks)
+        if blocks and not self._heard:
+            self._remember_port()
         return blocks
 
     def write_frame(self, raw_frame: bytes) -> bool:
@@ -427,3 +647,14 @@ class SerialGateway:
     def close(self) -> None:
         """Close the port, if any, without recording it as a link error."""
         self._disconnect(None)
+
+
+def _same_port(one: str, other: str) -> bool:
+    """``/dev/serial/by-id/...`` and the ``/dev/ttyUSB0`` it points to are
+    the same port."""
+    if one == other:
+        return True
+    try:
+        return Path(one).resolve() == Path(other).resolve()
+    except OSError:
+        return False

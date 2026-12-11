@@ -5,6 +5,7 @@ description = "Field station for the CICG feeder network: radio gateway, operato
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "esptool>=5.1,<6",
     "fastapi>=0.115,<1",
     "openpyxl>=3.1,<4",
     "pyserial>=3.5",
@@ -49,3 +50,9 @@ line-length = 100
 [tool.mypy]
 python_version = "3.13"
 strict = true
+
+# esptool ships no type information; adapters/esp_flasher.py is the one
+# module that touches it.
+[[tool.mypy.overrides]]
+module = ["esptool", "esptool.*"]
+ignore_missing_imports = true

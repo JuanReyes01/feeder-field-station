@@ -77,16 +77,10 @@ class TransmitBudget(Protocol):
     not skip the check.
     """
 
-    def try_send(self) -> bool: ...
-
-    def try_send_n(self, n: int) -> bool:
-        """BEHAVIOUR 1 (verify-report-final.md, sdd-verify
-        field-station-p4): an atomic charge of ``n`` tokens for one
-        multi-frame send -- ``_send_set_targets`` below is the one caller,
-        because it is the one kind of command that can produce more than
-        one frame. All ``n`` or none; see :func:`domain.pacing.try_consume_n`
-        for why a partial charge is never correct here.
-        """
+    def try_send(self) -> bool:
+        """One token for one frame -- every frame this module writes,
+        each part of a split ``SET_TARGETS`` included (see
+        :func:`_send_set_targets`)."""
         ...
 
 
@@ -155,6 +149,18 @@ def _stored_tags(store: CommandStore, node_id: int, targets_version: int) -> lis
     return [bytes.fromhex(tag) for tag in tags if isinstance(tag, str)]
 
 
+# How many SET_TARGETS parts one `send_due_commands` call may write, across
+# every trap (2026-12-07). A trap's list is now up to 32 parts
+# (`payloads.NODE_MAX_TARGET_PARTS`); written back to back they would overrun
+# the gateway, which drained its UART 64 bytes per 20 ms pass into a 256-byte
+# ring (feeder-node-firmware apps/gateway/main.c before 2026-12-07) and sends
+# each frame over ESP-NOW the moment it decodes. Two full parts (~410 bytes on
+# the wire) is the burst that gateway is known to carry (a 48-tag list,
+# 2026-11-07), so this works with the old gateway firmware too.
+# The scheduler calls once per tick (1 s), so a full 832-tag list takes ~16 s.
+SET_TARGETS_PARTS_PER_PASS = 2
+
+
 def _send_set_targets(
     trap: Trap,
     command: Command,
@@ -163,49 +169,60 @@ def _send_set_targets(
     gateway: CommandGateway,
     now: datetime,
     budget: TransmitBudget,
+    allowance: list[int],
 ) -> bool:
-    """Encode and write every chunk
-    ``domain/payloads.py::encode_set_targets`` (slice 2) produces for this
-    command's ``targets_version``.
+    """Write the next parts of this command's split list, continuing where
+    the last call stopped (``command.parts_sent``).
 
-    A split list is sent as one unit: every chunk is attempted, and
-    ``sent()`` only runs when every write succeeded. trap-commands
-    spec.md's own delivery model never tracks which half of a split list
-    arrived -- only whether the trap's later ``HEARTBEAT`` reports the
-    matching version (S2) -- so there is nothing to gain from marking a
-    partial write as sent, and a real risk in doing so: it would make the
-    backoff schedule believe a chunk that never left the station did.
+    Each part costs one token (``budget.try_send()``), the same as any other
+    frame, and at most ``allowance[0]`` parts go out per call -- the
+    allowance is shared by every trap in one ``send_due_commands`` sweep and
+    decremented here. When the last part of the round is out the command is
+    marked ``sent()``, which starts its resend backoff; until then it stays
+    due (``Command.due_for_resend``) and the next sweep sends the following
+    parts. A list that fits in ``allowance`` parts still goes out in one
+    call, exactly as before.
 
-    **BEHAVIOUR 1 (verify-report-final.md, sdd-verify field-station-p4):**
-    the budget charge is ``len(wire_frames)`` tokens, spent atomically via
-    ``budget.try_send_n`` *before* any frame is written -- never the single
-    per-trap ``try_send()`` the caller used to spend regardless of how many
-    chunks this command actually produced, which let one operator action
-    put an N-chunk list on the wire for the price of one frame. A refusal
-    here spends nothing and writes nothing: the trap stays pending, exactly
-    as the single-frame path below already behaves when its own
-    ``try_send()`` is refused.
+    **What replaced BEHAVIOUR 1's atomic N-token charge (2026-12-07).**
+    That charge (verify-report-final.md) let a split list spend N tokens at
+    once, all or none, so a list could never need more parts than the
+    bucket could hold -- three -- which is where the station's old 78-tag
+    limit came from. The trap never needed the parts together: it keeps
+    each part it has received and commits only when the set is complete
+    (feeder-node-firmware components/target_list), across any number of
+    sends. So the list goes out part by part, still one token per frame --
+    the budget's own question, "how many frames did the station put on the
+    wire", is answered exactly -- and its length is bounded by what the
+    trap can hold (``payloads.MAX_TARGET_TAGS``), not by the bucket.
+
+    A failed write stops this round where it is, without counting it as
+    sent: the next sweep resumes from the same part. Delivery is still
+    never assumed from writing (S2/S4): the command stays pending until the
+    trap's own report carries the new ``targets_version``.
     """
     assert command.targets_version is not None  # only None for ARM/DISARM (domain/commands.py)
     tags = _stored_tags(store, trap.node_id, command.targets_version)
     if tags is None:
         return False
 
-    wire_frames = [
-        frames.encode(Frame(msg_type=payloads.SET_TARGETS, node_id=trap.node_id, payload=payload))
-        for payload in payloads.encode_set_targets(
-            targets_version=command.targets_version, tags=tags
-        )
-    ]
-    if not budget.try_send_n(len(wire_frames)):
-        return False
+    parts = payloads.encode_set_targets(targets_version=command.targets_version, tags=tags)
+    next_part = command.parts_sent if command.parts_sent < len(parts) else 0
+    wrote = False
+    while next_part < len(parts) and allowance[0] > 0:
+        if not budget.try_send():
+            break
+        frame = Frame(msg_type=payloads.SET_TARGETS, node_id=trap.node_id, payload=parts[next_part])
+        if not gateway.write_frame(frames.encode(frame)):
+            break
+        allowance[0] -= 1
+        next_part += 1
+        wrote = True
 
-    results = [gateway.write_frame(raw) for raw in wire_frames]
-    if not all(results):
-        return False
-
-    trap.pending_command = command.sent(now)
-    return True
+    if next_part >= len(parts):
+        trap.pending_command = command.sent(now)
+    elif next_part != command.parts_sent:
+        trap.pending_command = command.parts_out(next_part)
+    return wrote
 
 
 def _send_get_targets(
@@ -232,6 +249,63 @@ def _send_get_targets(
         return False
 
     trap.pending_targets_fetch = fetch.sent(now)
+    return True
+
+
+def _send_capture(
+    trap: Trap, *, gateway: CommandGateway, now: datetime, budget: TransmitBudget
+) -> bool:
+    """One `SET_CAPTURE` frame (messages.md, 2026-12-07) for the trap's
+    pending capture decision. Answered only by the trap's next HEARTBEAT
+    (`Registry._apply_capture_report`), so a write starts the backoff and
+    nothing more."""
+    command = trap.capture_command
+    if command is not None and command.expired(now):
+        # A resume on schedule the trap never took, now past its pause hour.
+        trap.capture_command = None
+        return False
+    if command is None or not command.due_for_resend(now) or not budget.try_send():
+        return False
+    if command.capture is None:
+        wire = payloads.CAPTURE_KEEP
+    else:
+        wire = payloads.CAPTURE_ON if command.capture else payloads.CAPTURE_PAUSE
+    payload = payloads.encode_set_capture(capture=wire, pause_at_utc_min=command.pause_at_utc_min)
+    frame = Frame(msg_type=payloads.SET_CAPTURE, node_id=trap.node_id, payload=payload)
+    if not gateway.write_frame(frames.encode(frame)):
+        return False
+    trap.capture_command = command.sent(now)
+    return True
+
+
+def _send_close(
+    trap: Trap,
+    *,
+    registry: Registry,
+    gateway: CommandGateway,
+    now: datetime,
+    budget: TransmitBudget,
+) -> bool:
+    """One `CLOSE_NOW` frame (messages.md, 2026-12-07), resent until the trap
+    answers and dropped after `CLOSE_GIVE_UP_S`: a close that lands minutes
+    late is worse than one that never happens. The trap closes once per
+    `close_id`, so a resend never closes twice."""
+    command = trap.close_command
+    if command is None:
+        return False
+    if command.expired(now):
+        registry.give_up_close(trap)
+        return False
+    if not command.due_for_resend(now) or not budget.try_send():
+        return False
+    frame = Frame(
+        msg_type=payloads.CLOSE_NOW,
+        node_id=trap.node_id,
+        payload=payloads.encode_close_now(close_id=command.close_id),
+    )
+    if not gateway.write_frame(frames.encode(frame)):
+        return False
+    trap.close_command = command.sent(now)
     return True
 
 
@@ -289,12 +363,10 @@ def send_due_commands(
     refused a token stays pending, unattempted, and due again on a later
     sweep; it is never dropped.
 
-    **BEHAVIOUR 1 (verify-report-final.md, sdd-verify field-station-p4):**
-    that "once per trap" check is a *single* token only for the
-    single-frame kinds below (``ARM``/``DISARM``/``GET_TARGETS``) --
     ``SET_TARGETS`` can produce more than one frame per trap, so its own
-    charge is made inside ``_send_set_targets`` itself, sized to the
-    chunk count, not made here as a flat one-token gate before dispatch.
+    charge -- one token per part, at most ``SET_TARGETS_PARTS_PER_PASS``
+    parts per sweep across all traps -- is made inside
+    ``_send_set_targets`` itself, not here as a flat one-token gate.
 
     **A trap's pending command and its pending `GET_TARGETS` fetch are
     dispatched independently**, in the same pass: `Trap.pending_command`
@@ -305,14 +377,28 @@ def send_due_commands(
     `PendingTargetsFetch`'s own docstring for why they never share a slot.
     """
     sent_to: list[int] = []
+    # SET_TARGETS parts still allowed this sweep, shared by every trap --
+    # see `SET_TARGETS_PARTS_PER_PASS`. A list so `_send_set_targets` can
+    # spend from it.
+    allowance = [SET_TARGETS_PARTS_PER_PASS]
     for trap in registry.traps():
         sent = False
+
+        # The operator is watching the trap for this one: before anything else.
+        if _send_close(trap, registry=registry, gateway=gateway, now=now, budget=budget):
+            sent = True
 
         command = trap.pending_command
         if command is not None and command.due_for_resend(now):
             if command.kind is CommandKind.SET_TARGETS:
                 if _send_set_targets(
-                    trap, command, store=store, gateway=gateway, now=now, budget=budget
+                    trap,
+                    command,
+                    store=store,
+                    gateway=gateway,
+                    now=now,
+                    budget=budget,
+                    allowance=allowance,
                 ):
                     sent = True
             elif budget.try_send():
@@ -330,6 +416,9 @@ def send_due_commands(
             and fetch.due_for_resend(now)
             and _send_get_targets(trap, fetch, gateway=gateway, now=now, budget=budget)
         ):
+            sent = True
+
+        if _send_capture(trap, gateway=gateway, now=now, budget=budget):
             sent = True
 
         if trap.resolve_capture_sends_left > 0 and _send_resolve_capture(

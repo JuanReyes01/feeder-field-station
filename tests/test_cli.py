@@ -360,6 +360,17 @@ _TRAP_FIELD_TO_VIEW_KEYS: dict[str, tuple[str, ...]] = {
     "pending_targets_fetch": ("targets_fetch_pending",),
     "rearm_after_test_fire": ("test_fire_pending",),
     "resolve_capture_sends_left": ("resolve_capture_pending",),
+    # Capture mode and the manual close (messages.md, 2026-12-07):
+    "capture_supported": ("capture_supported",),
+    "capturing": ("capturing",),
+    "pause_at_utc_min": ("pause_at_utc_min",),
+    "capture_command": ("capture_pending",),
+    "close_command": ("close_pending",),
+    "close_refusal": ("close_refusal",),
+    "arming": ("arming",),
+    "calibrating": ("calibrating",),
+    "maintenance": ("maintenance",),
+    "arm_refusal": ("arm_refusal",),
 }
 
 
@@ -391,6 +402,16 @@ _VIEW_KEYS = frozenset(
         "targets_fetch_pending",
         "test_fire_pending",
         "resolve_capture_pending",
+        "capture_supported",
+        "capturing",
+        "pause_at_utc_min",
+        "capture_pending",
+        "close_pending",
+        "close_refusal",
+        "arming",
+        "calibrating",
+        "maintenance",
+        "arm_refusal",
     }
 )
 
@@ -1720,48 +1741,36 @@ def test_station_total_frame_rate_holds_the_channel_budget_off_the_real_wire(
     assert payloads.GET_BACKLOG in observed_types
 
 
-# --- BEHAVIOUR 1 (verify-report-final.md, sdd-verify field-station-p4): the
-# --- same rule, proven through the real production wiring, not a double ---
+# --- 2026-12-07: a long list goes out a few parts per tick, one token per
+# --- part, proven through the real production wiring, not a double --------
 
 
-def test_a_chunked_set_targets_send_charges_n_tokens_off_the_real_wire(
+def test_a_long_target_list_goes_out_a_few_parts_per_tick_off_the_real_wire(
     tmp_path: Path,
 ) -> None:
     """The unit-level proof in tests/adapters/test_command_sender.py pins
-    the charge `send_due_commands` asks the budget for; this pins the same
-    fact through the real production wiring `cli.build_app` assembles --
-    the real `SharedBudget`, the real scheduler thread, a real pty -- which
-    PROOF 2 (verify-report-final.md) names as never exercised against a
-    chunked send: the only prior split-list test uses `_AllowAllBudget()`.
+    what `send_due_commands` writes per sweep; this pins it through the real
+    production wiring `cli.build_app` assembles -- the real `SharedBudget`,
+    the real scheduler thread, a real pty.
 
-    Two traps, each given the largest tag list `TargetsRequest` now
-    accepts (78 tags, three `SET_TARGETS` chunks -- BEHAVIOUR 1's own
-    bound, tied to `pacing.DEFAULT_CAPACITY`), submitted before either
-    trap has ever been polled or synced. `rotation_index` starts at 0
+    Two traps, each given the longest list `TargetsRequest` accepts (832
+    tags, 32 `SET_TARGETS` parts), submitted before either trap has ever
+    been polled or synced. `rotation_index` starts at 0
     (`adapters/workers.py`) and only advances once the roster is non-empty,
-    so the very first tick that sees these two traps always tries
-    `commands` before `time_sync` or `poll` (`_ROTATIONS[0]`) -- not a
-    race: the shared bucket still holds its full starting
-    `DEFAULT_CAPACITY` (3.0) when that tick's chunked sends are evaluated.
-
-    A correct charge (3 tokens for 3 chunks) lets exactly one trap's list
-    through in that tick and leaves nothing for the other's; the pre-fix
-    one-token charge lets *both* through in the same pass -- six frames
-    spent from a three-token bucket. The budget is pinned explicitly to
-    the LoRa constant here, not left at the real (now serial-cable, ~230/s)
-    default (Defect 2, docs/pending.md): this test's own proof needs a
-    refill slow enough that neither trap's second attempt, nor the second
-    trap's first, can ever accumulate three fresh tokens inside its short
-    observation window, which the fast cable default no longer guarantees
-    -- the *rate* configured is not what BEHAVIOUR 1 is about, so pinning
-    it to a named, slow constant keeps that arithmetic legible instead of
-    inventing a new magic number.
+    so the very first tick that sees these traps tries `commands` first
+    (`_ROTATIONS[0]`) with the bucket's full starting `DEFAULT_CAPACITY`
+    (3.0). That tick may write `SET_TARGETS_PARTS_PER_PASS` (2) parts, both
+    of the first trap, in order; the budget is pinned to the slow LoRa
+    constant so no tick after it can refill enough for more inside the
+    observation window. Before 2026-12-07 a list this long was refused at
+    the edit (78 tags at most) and a 3-part list went out whole or not at
+    all.
     """
     db_path = tmp_path / "station.db"
     master_fd, slave_fd = pty.openpty()
     slave_name = os.ttyname(slave_fd)
     os.close(slave_fd)
-    tags = [f"{i:014X}" for i in range(78)]  # BEHAVIOUR 1's own bound: 3 chunks, the max allowed
+    tags = [f"{i:014X}" for i in range(832)]  # payloads.MAX_TARGET_TAGS: 32 parts
 
     app, _args = build_app(
         [
@@ -1778,6 +1787,8 @@ def test_a_chunked_set_targets_send_charges_n_tokens_off_the_real_wire(
         with TestClient(app) as c:
             assert c.put("/api/traps/1/targets", json={"tags": tags}).status_code == 200
             assert c.put("/api/traps/2/targets", json={"tags": tags}).status_code == 200
+            one_too_many = {"tags": [*tags, "00000000000FFF"]}
+            assert c.put("/api/traps/3/targets", json=one_too_many).status_code == 422
 
             wire = b""
             deadline = time.monotonic() + 3.0
@@ -1795,8 +1806,13 @@ def test_a_chunked_set_targets_send_charges_n_tokens_off_the_real_wire(
     decoded = [frames.decode(cobs_decode(block)) for block in blocks]
     set_targets_frames = [f for f in decoded if f.msg_type == payloads.SET_TARGETS]
 
-    assert len(set_targets_frames) == 3, (
-        f"got {len(set_targets_frames)} SET_TARGETS frames off the real wire for two pending "
-        "3-chunk sends drawn from a 3-token bucket -- must be exactly 3 (one trap's whole "
-        "list), never 6 (both lists -- BEHAVIOUR 1's one-token-per-trap bypass)"
+    assert len(set_targets_frames) == 2, (
+        f"got {len(set_targets_frames)} SET_TARGETS frames off the real wire in the first "
+        "tick -- must be exactly SET_TARGETS_PARTS_PER_PASS (2), never a 32-part burst"
     )
+    assert {f.node_id for f in set_targets_frames} == {1}
+    headers = [
+        (f.payload[2] | (f.payload[3] << 8), f.payload[4] | (f.payload[5] << 8))
+        for f in set_targets_frames
+    ]
+    assert headers == [(0, 32), (1, 32)]

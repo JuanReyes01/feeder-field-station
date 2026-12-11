@@ -245,14 +245,14 @@ def test_patch_specimen_rejects_a_malformed_tag(tmp_path: Path) -> None:
 def test_patch_specimen_rejects_marking_of_interest_past_the_shared_budget(tmp_path: Path) -> None:
     """pending.md: the roster model "dissolves the 81-tag-per-trap ceiling
     into a selection over a roster" -- dissolves, not removes: one shared
-    ``SET_TARGETS`` still cannot carry more tags than the station's whole
-    burst budget can ever send (`app.py::_MAX_TARGET_TAGS`), now spent on
-    one list for the whole network instead of once per trap.
+    ``SET_TARGETS`` still cannot carry more tags than a trap can hold
+    (`app.py::_MAX_TARGET_TAGS`, 832 since 2026-12-07).
     """
     from feeder_station.app import _MAX_TARGET_TAGS
 
     client, store = _store_app(tmp_path)
-    tags = [bytes([i, 0, 0, 0, 0, 0, 0]) for i in range(_MAX_TARGET_TAGS + 1)]
+    # Two bytes of index: the limit is past 255 now.
+    tags = [i.to_bytes(2, "big") + bytes(5) for i in range(_MAX_TARGET_TAGS + 1)]
     for tag in tags:
         _seed_specimen_with_tag(store, tag)
     for tag in tags[:_MAX_TARGET_TAGS]:

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from feeder_station.adapters.command_sender import send_due_commands
+from feeder_station.adapters.command_sender import SET_TARGETS_PARTS_PER_PASS, send_due_commands
 from feeder_station.domain import events, payloads
 from feeder_station.domain.commands import Command
 from feeder_station.domain.frames import decode
@@ -439,18 +439,20 @@ def test_a_list_longer_than_one_frame_is_delivered_whole() -> None:
     assert registry.trap(9).pending_command is None
 
 
-# --- BEHAVIOUR 1 (verify-report-final.md, sdd-verify field-station-p4): a
-# --- chunked SET_TARGETS must charge N tokens for its N frames, atomically,
-# --- never one flat token regardless of chunk count -----------------------
+# --- 2026-12-07: a split list goes out part by part, one token per part,
+# --- at most SET_TARGETS_PARTS_PER_PASS parts per sweep, and resumes where
+# --- it stopped. This replaced BEHAVIOUR 1's atomic N-token charge, which
+# --- capped a list at the bucket's 3 tokens (78 tags). -------------------
 
 
-def test_a_chunked_set_targets_send_charges_n_tokens_for_n_frames_not_one() -> None:
-    """BEHAVIOUR 1: the only other split-list test above uses
-    `_AllowAllBudget()`, which is exactly why the one-token-for-N-frames
-    bypass survived -- it never inspects what the budget itself was asked
-    for. A 40-tag list needs two `SET_TARGETS` frames
-    (`TAGS_PER_SET_TARGETS_FRAME` is 26); the charge for sending both must
-    be `[2]`, one atomic two-token spend, never `[1]`.
+def _seqs(written: list[bytes]) -> list[int]:
+    return [_set_targets_header(decode(raw).payload)[1] for raw in written]
+
+
+def test_a_chunked_set_targets_send_charges_one_token_per_frame() -> None:
+    """BEHAVIOUR 1's own point still holds: a split list is never sent for
+    the price of one frame. A 40-tag list is two parts, so two frames and
+    two tokens -- one per frame, the same as any other frame.
     """
     registry = Registry(silence_after=timedelta(minutes=15))
     tags = [bytes([i, 0, 0, 0, 0, 0, 0]) for i in range(40)]  # 2 chunks
@@ -462,36 +464,148 @@ def test_a_chunked_set_targets_send_charges_n_tokens_for_n_frames_not_one() -> N
     sent_to = send_due_commands(registry, store=store, gateway=gateway, now=NOW, budget=budget)
 
     assert sent_to == [9]
-    assert len(gateway.written) == 2  # both chunks of the split list went out together
-    assert budget.charged == [2], (
-        f"charged {budget.charged} token(s) for a 2-chunk send -- must be exactly [2], one "
-        "atomic N-token charge, never a flat charge of 1 regardless of chunk count"
-    )
+    assert len(gateway.written) == 2  # a two-part list still goes out in one sweep
+    assert budget.charged == [1, 1]
+    assert _pending(registry, 9).attempts == 1  # the round is whole: backoff starts
 
 
-def test_a_chunked_set_targets_send_is_refused_whole_when_fewer_than_n_tokens_remain() -> None:
-    """The other half of BEHAVIOUR 1's fix: refusing an N-chunk send must
-    write *no* chunk at all when fewer than N tokens are available.
-    trap-commands spec.md's own delivery model already forbids the station
-    from tracking which half of a split list arrived -- a partial charge
-    here would let the budget layer split a send the frame layer itself
-    refuses to split, and the trap must stay pending, unattempted, so a
-    later sweep (once the budget allows) offers the whole list again.
+def test_a_split_list_short_of_tokens_sends_what_it_can_and_resumes_next_sweep() -> None:
+    """With one token for a two-part list, part 0 goes out now and part 1
+    on the next sweep. The trap keeps part 0 until part 1 arrives
+    (feeder-node-firmware components/target_list), so nothing is lost; and
+    the round is not counted as sent -- no backoff -- until it is whole.
     """
     registry = Registry(silence_after=timedelta(minutes=15))
     tags = [bytes([i, 0, 0, 0, 0, 0, 0]) for i in range(40)]  # 2 chunks
     registry.command_set_targets(9, targets_version=9, at=NOW, tags=tags)
     store = _set_targets_store(9, targets_version=9, tags=tags)
     gateway = _SpyGateway()
-    budget = _TokenLedgerBudget(capacity=1)  # only 1 token -- the send needs 2
+    budget = _TokenLedgerBudget(capacity=1)
 
-    sent_to = send_due_commands(registry, store=store, gateway=gateway, now=NOW, budget=budget)
+    assert send_due_commands(registry, store=store, gateway=gateway, now=NOW, budget=budget) == [9]
+    assert _seqs(gateway.written) == [0]
+    assert _pending(registry, 9).attempts == 0
+    assert _pending(registry, 9).parts_sent == 1
+    assert _pending(registry, 9).due_for_resend(NOW)  # the rest is due now, no backoff
 
-    assert sent_to == []
-    assert gateway.written == []  # neither chunk went out -- no partial send
-    assert budget.remaining == 1  # nothing spent on the refused attempt
-    assert budget.charged == []
-    assert _pending(registry, 9).attempts == 0  # stays due, retried next sweep
+    budget.remaining = 1
+    later = NOW + timedelta(seconds=1)
+    assert send_due_commands(registry, store=store, gateway=gateway, now=later, budget=budget) == [9]
+    assert _seqs(gateway.written) == [0, 1]  # part 1, not part 0 again
+    assert _pending(registry, 9).attempts == 1
+    assert _pending(registry, 9).parts_sent == 0
+    assert not _pending(registry, 9).due_for_resend(later)  # now the backoff applies
+
+
+def test_the_largest_list_goes_out_in_order_a_few_parts_per_sweep() -> None:
+    """832 tags (`payloads.MAX_TARGET_TAGS`) are 32 parts. Each sweep writes
+    `SET_TARGETS_PARTS_PER_PASS` of them, in order, so the gateway never
+    gets more than that in one burst; after the last one the command is
+    sent once, and it stays pending until the trap reports the version.
+    """
+    registry = Registry(silence_after=timedelta(minutes=15))
+    tags = [i.to_bytes(2, "big") + bytes(5) for i in range(payloads.MAX_TARGET_TAGS)]
+    registry.command_set_targets(9, targets_version=3, at=NOW, tags=tags)
+    store = _set_targets_store(9, targets_version=3, tags=tags)
+    gateway = _SpyGateway()
+
+    sweeps = 0
+    while _pending(registry, 9).attempts == 0:
+        before = len(gateway.written)
+        send_due_commands(
+            registry,
+            store=store,
+            gateway=gateway,
+            now=NOW + timedelta(seconds=sweeps),
+            budget=_AllowAllBudget(),
+        )
+        assert len(gateway.written) - before == SET_TARGETS_PARTS_PER_PASS
+        sweeps += 1
+        assert sweeps <= payloads.NODE_MAX_TARGET_PARTS
+
+    assert payloads.MAX_TARGET_TAGS == 832
+    assert sweeps == payloads.NODE_MAX_TARGET_PARTS // SET_TARGETS_PARTS_PER_PASS
+    assert _seqs(gateway.written) == list(range(payloads.NODE_MAX_TARGET_PARTS))
+    headers = [_set_targets_header(decode(raw).payload) for raw in gateway.written]
+    assert {(version, seq_total) for version, _, seq_total, _ in headers} == {(3, 32)}
+    assert b"".join(decode(raw).payload[7:] for raw in gateway.written) == b"".join(tags)
+    assert registry.trap(9).pending_command is not None
+
+    registry.heartbeat(node_id=9, state=TrapState.IDLE, targets_version=3, at=NOW)
+    assert registry.trap(9).pending_command is None
+
+
+def test_the_parts_per_sweep_are_shared_by_every_trap() -> None:
+    """The allowance bounds the burst the gateway sees, so it is per sweep,
+    not per trap: two traps with long lists get two parts between them."""
+    registry = Registry(silence_after=timedelta(minutes=15))
+    tags = [bytes([i, 0, 0, 0, 0, 0, 0]) for i in range(100)]  # 4 chunks
+    rows: dict[tuple[int, int], dict[str, object]] = {}
+    for node_id in (1, 2):
+        registry.command_set_targets(node_id, targets_version=5, at=NOW, tags=tags)
+        rows[(node_id, events.OPERATOR_SET_TARGETS)] = {
+            "targets_version": 5,
+            "tags": [tag.hex() for tag in tags],
+        }
+    gateway = _SpyGateway()
+
+    send_due_commands(
+        registry, store=_FakeStore(rows), gateway=gateway, now=NOW, budget=_AllowAllBudget()
+    )
+
+    assert len(gateway.written) == SET_TARGETS_PARTS_PER_PASS
+    assert {decode(raw).node_id for raw in gateway.written} == {1}
+
+
+def test_a_new_list_mid_round_starts_from_its_own_first_part() -> None:
+    """An operator edit while a long list is part-way out replaces the
+    pending command; the new version's parts start at seq 0, never where
+    the superseded round stopped."""
+    registry = Registry(silence_after=timedelta(minutes=15))
+    tags = [bytes([i, 0, 0, 0, 0, 0, 0]) for i in range(100)]  # 4 chunks
+    registry.command_set_targets(9, targets_version=5, at=NOW, tags=tags)
+    gateway = _SpyGateway()
+    send_due_commands(
+        registry,
+        store=_set_targets_store(9, targets_version=5, tags=tags),
+        gateway=gateway,
+        now=NOW,
+        budget=_AllowAllBudget(),
+    )
+    assert _pending(registry, 9).parts_sent == 2
+
+    registry.command_set_targets(9, targets_version=6, at=NOW, tags=tags[:60])
+    gateway.written.clear()
+    send_due_commands(
+        registry,
+        store=_set_targets_store(9, targets_version=6, tags=tags[:60]),
+        gateway=gateway,
+        now=NOW + timedelta(seconds=1),
+        budget=_AllowAllBudget(),
+    )
+    headers = [_set_targets_header(decode(raw).payload) for raw in gateway.written]
+    assert [(version, seq) for version, seq, _, _ in headers] == [(6, 0), (6, 1)]
+
+
+def test_a_failed_part_write_resumes_from_that_part() -> None:
+    registry = Registry(silence_after=timedelta(minutes=15))
+    tags = [bytes([i, 0, 0, 0, 0, 0, 0]) for i in range(100)]  # 4 chunks
+    registry.command_set_targets(9, targets_version=5, at=NOW, tags=tags)
+    store = _set_targets_store(9, targets_version=5, tags=tags)
+
+    send_due_commands(registry, store=store, gateway=_SpyGateway(), now=NOW, budget=_AllowAllBudget())
+    assert _pending(registry, 9).parts_sent == 2
+
+    send_due_commands(
+        registry, store=store, gateway=_SpyGateway(accept=False), now=NOW, budget=_AllowAllBudget()
+    )
+    assert _pending(registry, 9).parts_sent == 2  # nothing counted for the refused write
+    assert _pending(registry, 9).attempts == 0
+
+    gateway = _SpyGateway()
+    send_due_commands(registry, store=store, gateway=gateway, now=NOW, budget=_AllowAllBudget())
+    assert _seqs(gateway.written) == [2, 3]
+    assert _pending(registry, 9).attempts == 1
 
 
 # --- CRITICAL 3 (sdd-verify field-station-p4): a shared budget bounds a

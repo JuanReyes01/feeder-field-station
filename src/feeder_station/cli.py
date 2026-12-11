@@ -39,8 +39,13 @@ from fastapi import FastAPI
 
 from feeder_station import __version__, desktop
 from feeder_station.adapters import updates
-from feeder_station.adapters.serial_gateway import AUTO_DEVICE, SerialGateway, device_config_for
-from feeder_station.adapters.settings import load_settings, settings_path_for
+from feeder_station.adapters.serial_gateway import (
+    AUTO_DEVICE,
+    PortIdentity,
+    SerialGateway,
+    device_config_for,
+)
+from feeder_station.adapters.settings import load_settings, settings_path_for, update_settings
 from feeder_station.adapters.store import Store
 from feeder_station.app import create_app
 from feeder_station.config import StationConfig
@@ -147,7 +152,8 @@ def build_app(argv: Sequence[str]) -> tuple[FastAPI, argparse.Namespace]:
     Path(args.db_path).parent.mkdir(parents=True, exist_ok=True)
     store = Store(args.db_path)
     settings_path = settings_path_for(args.db_path)
-    serial_device = args.serial_device or load_settings(settings_path).serial_device
+    settings = load_settings(settings_path)
+    serial_device = args.serial_device or settings.serial_device
 
     gateway: SerialGateway | None = None
     if not args.no_gateway:
@@ -155,7 +161,16 @@ def build_app(argv: Sequence[str]) -> tuple[FastAPI, argparse.Namespace]:
         # real, supported shape here too -- the radio not being plugged
         # in yet must never crash station startup; the gateway thread
         # just reports the link down and keeps retrying.
-        gateway = SerialGateway(device_config_for(serial_device))
+        # The port the gateway was last heard on: "auto" picks it among
+        # several, and the Firmware screen never takes it for a trap.
+        def remember_port(identity: PortIdentity) -> None:
+            update_settings(settings_path, gateway_port=identity.as_dict())
+
+        gateway = SerialGateway(
+            device_config_for(serial_device),
+            remembered=PortIdentity.from_dict(settings.gateway_port),
+            on_identity=remember_port,
+        )
 
     app = create_app(
         config=config,

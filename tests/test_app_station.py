@@ -12,19 +12,20 @@ from fastapi.testclient import TestClient
 from feeder_station import app as app_module
 from feeder_station.adapters.clock import StationClock
 from feeder_station.adapters.serial_gateway import DeviceConfig, SerialGateway
-from feeder_station.adapters.settings import load_settings
+from feeder_station.adapters.settings import load_settings, update_settings
 from feeder_station.adapters.store import Store
 from feeder_station.app import (
     create_app,
     finish_test_fires,
-    keep_traps_paused,
+    reconcile_capture_schedule,
     reconcile_targets,
     renumber_unconfirmed_lists,
+    resume_on_schedule,
 )
 from feeder_station.domain import payloads
 from feeder_station.domain.commands import Command, CommandKind
 from feeder_station.domain.events import StationEvent
-from feeder_station.domain.traps import Registry, TrapState
+from feeder_station.domain.traps import CaptureReport, Registry, TrapState
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 TAG_A = bytes.fromhex("03843D3C797055")
@@ -402,6 +403,22 @@ def test_choosing_a_port_applies_it_and_remembers_it(tmp_path: Path) -> None:
     assert gateway.config == DeviceConfig(auto=True)
 
 
+def test_choosing_a_port_keeps_what_the_station_learned_about_its_gateway(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "campo.settings.json"
+    port = {"vid": 0x10C4, "pid": 0xEA60, "serial_number": "0001", "location": "1-2:1.0"}
+    update_settings(path, gateway_port=port, gateway_macs=("a8:42:e3:a9:ce:2c",))
+    client, _ = _gateway_client(tmp_path)
+    client.put("/api/gateway", json={"device": "/dev/ttyUSB1"})
+    saved = load_settings(path)
+    assert (saved.serial_device, saved.gateway_port, saved.gateway_macs) == (
+        "/dev/ttyUSB1",
+        port,
+        ("a8:42:e3:a9:ce:2c",),
+    )
+
+
 def test_an_empty_port_choice_is_refused(tmp_path: Path) -> None:
     client, _ = _gateway_client(tmp_path)
     assert client.put("/api/gateway", json={"device": "  "}).status_code == 422
@@ -728,69 +745,143 @@ def test_a_list_is_resent_at_least_every_30_s() -> None:
     assert not arm.due_for_resend(later)
 
 
-def test_deactivating_all_disarms_every_trap_that_can_capture(tmp_path: Path) -> None:
-    client, store = _client(tmp_path)
+def _capturing(
+    registry: Registry, node_id: int, capturing: bool, pause_at: int | None = None
+) -> None:
+    """A heartbeat from a trap with capture mode (19 bytes, 2026-12-07)."""
+    registry.heartbeat(
+        node_id,
+        TrapState.ARMED,
+        at=datetime.now(UTC),
+        targets_version=1,
+        capture=CaptureReport(capturing=capturing, pause_at_utc_min=pause_at),
+    )
+
+
+def test_pausing_all_keeps_every_trap_armed(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
     registry = _registry(client)
-    at = datetime.now(UTC)
     for node_id in (1, 2, 3):
-        registry.heartbeat(node_id, TrapState.ARMED, at=at, targets_version=1)
+        _capturing(registry, node_id, True)
     client.patch("/api/traps/3/profile", json={"has_latch": False})  # reader only
     assert client.post("/api/traps/pause").json()["node_ids"] == [1, 2]
-    pending = registry.trap(1).pending_command
-    assert pending is not None
-    assert pending.kind is CommandKind.DISARM
-    assert registry.trap(3).pending_command is None
-    assert client.get("/api/overview").json()["paused"] is True
-    # It is the station's own state: a restart keeps it.
-    assert TestClient(create_app(store=store)).get("/api/overview").json()["paused"] is True
-
-
-def test_a_trap_that_arms_during_the_pause_is_disarmed_again(tmp_path: Path) -> None:
-    client, store = _client(tmp_path)
-    registry = _registry(client)
-    at = datetime.now(UTC)
-    registry.heartbeat(1, TrapState.ARMED, at=at, targets_version=1)
-    client.post("/api/traps/pause")
-    registry.heartbeat(1, TrapState.IDLE, at=at, targets_version=1)  # confirmed released
-    assert keep_traps_paused(store, registry, StationClock(), at) == []
-    registry.heartbeat(1, TrapState.ARMED, at=at, targets_version=1)  # rebooted and armed itself
-    registry.heartbeat(2, TrapState.ARMED, at=at, targets_version=1)  # connected meanwhile
-    assert keep_traps_paused(store, registry, StationClock(), at) == [1, 2]
-
-
-def test_activating_all_arms_them_and_ends_the_pause(tmp_path: Path) -> None:
-    client, store = _client(tmp_path)
-    registry = _registry(client)
-    at = datetime.now(UTC)
-    registry.heartbeat(1, TrapState.ARMED, at=at, targets_version=1)
-    client.post("/api/traps/pause")
-    registry.heartbeat(1, TrapState.IDLE, at=at, targets_version=1)
-    assert client.post("/api/traps/resume").json() == {"paused": False, "node_ids": [1]}
-    pending = registry.trap(1).pending_command
-    assert pending is not None
-    assert pending.kind is CommandKind.ARM
-    assert keep_traps_paused(store, registry, StationClock(), at) == []
+    for node_id in (1, 2):
+        trap = registry.trap(node_id)
+        assert trap.pending_command is None  # no DISARM: nothing is released
+        assert trap.capture_command is not None
+        assert trap.capture_command.capture is False
+    assert registry.trap(3).capture_command is None
+    # Paused is what the traps report, never what was asked.
     assert client.get("/api/overview").json()["paused"] is False
+    for node_id in (1, 2):
+        _capturing(
+            registry, node_id, False, registry.trap(node_id).capture_command.pause_at_utc_min
+        )  # type: ignore[union-attr]
+        assert registry.trap(node_id).capture_command is None
+    assert client.get("/api/overview").json()["paused"] is True
 
 
-def test_one_trap_cannot_be_armed_or_test_fired_while_all_are_paused(tmp_path: Path) -> None:
+def test_a_trap_with_old_firmware_is_left_alone_by_a_pause(tmp_path: Path) -> None:
     client, _ = _client(tmp_path)
-    _registry(client).heartbeat(1, TrapState.ARMED, at=datetime.now(UTC), targets_version=1)
-    client.post("/api/traps/pause")
-    assert client.post("/api/traps/1/arm").status_code == 409
-    assert client.post("/api/traps/1/test-fire").status_code == 409
+    registry = _registry(client)
+    _capturing(registry, 1, True)
+    registry.heartbeat(2, TrapState.ARMED, at=datetime.now(UTC), targets_version=1)  # 16 bytes
+    body = client.post("/api/traps/pause").json()
+    assert body["node_ids"] == [1]
+    assert body["unsupported"] == [2]
+    assert registry.trap(2).pending_command is None
+    assert client.post("/api/traps/2/capture", params={"on": False}).status_code == 409
+    assert client.post("/api/traps/2/close").status_code == 409
 
 
-def test_a_test_fire_in_progress_is_not_rearmed_after_a_pause(tmp_path: Path) -> None:
+def test_resuming_one_trap_records_it_and_waits_for_the_report(tmp_path: Path) -> None:
     client, store = _client(tmp_path)
     registry = _registry(client)
-    at = datetime.now(UTC)
-    registry.heartbeat(1, TrapState.ARMED, at=at, targets_version=1)
-    client.post("/api/traps/1/test-fire")
+    _capturing(registry, 1, False)
+    response = client.post("/api/traps/1/capture", params={"on": True})
+    assert response.json() == {"node_id": 1, "capture_pending": "capture"}
+    view = client.get("/api/overview").json()["traps"][0]
+    assert view["capturing"] is False
+    assert view["capture_pending"] == "capture"
+    latest = store.latest(1, app_module.OPERATOR_SET_CAPTURE)
+    assert latest is not None
+    assert latest.fields["capture"] is True
+
+
+def test_a_trap_is_sent_the_stations_pause_hour_when_it_holds_another(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    registry = _registry(client)
+    wanted = app_module.wanted_pause_at_utc_min(store)
+    assert wanted is not None  # 17:00 by default
+    _capturing(registry, 1, True, pause_at=None)
+    _capturing(registry, 2, True, pause_at=wanted)
+    assert reconcile_capture_schedule(store, registry, datetime.now(UTC)) == [1]
+    command = registry.trap(1).capture_command
+    assert command is not None
+    assert (command.capture, command.pause_at_utc_min) == (None, wanted)
+    # Pending already: not sent twice.
+    assert reconcile_capture_schedule(store, registry, datetime.now(UTC)) == []
+
+
+def test_turning_the_automatic_pause_off_is_sent_to_every_trap(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    registry = _registry(client)
+    wanted = app_module.wanted_pause_at_utc_min(store)
+    _capturing(registry, 1, True, pause_at=wanted)
+    body = client.put("/api/settings/auto-pause", json={"enabled": False}).json()
+    assert body == {
+        "enabled": False,
+        "local_time": None,
+        "utc_min": None,
+        "resume_local_time": None,
+        "resume_utc_min": None,
+    }
+    command = registry.trap(1).capture_command
+    assert command is not None
+    assert command.pause_at_utc_min is None
+    assert client.get("/api/settings/auto-pause").json()["enabled"] is False
+    assert (
+        client.put(
+            "/api/settings/auto-pause", json={"enabled": True, "local_time": "25:00"}
+        ).status_code
+        == 422
+    )
+
+
+def test_a_pending_resume_carries_a_new_pause_hour(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    registry = _registry(client)
+    _capturing(registry, 1, False)
+    client.post("/api/traps/1/capture", params={"on": True})
+    client.put("/api/settings/auto-pause", json={"enabled": True, "local_time": "16:30"})
+    command = registry.trap(1).capture_command
+    assert command is not None
+    assert command.capture is True
+    assert command.pause_at_utc_min == app_module.local_to_utc_minute(
+        16 * 60 + 30, app_module.station_utc_offset()
+    )
+
+
+def test_closing_a_trap_uses_a_fresh_id_each_time(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    registry = _registry(client)
+    _capturing(registry, 1, True)
+    assert client.post("/api/traps/1/close").json() == {"node_id": 1, "close_pending": True}
+    first = registry.trap(1).close_command
+    assert first is not None
+    client.post("/api/traps/1/close")
+    second = registry.trap(1).close_command
+    assert second is not None
+    assert second.close_id != first.close_id
+    assert client.post("/api/traps/99/close").status_code == 404
+
+
+def test_a_trap_can_be_armed_and_test_fired_while_paused(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    _capturing(_registry(client), 1, True)
     client.post("/api/traps/pause")
-    registry.heartbeat(1, TrapState.IDLE, at=at, targets_version=1)
-    assert finish_test_fires(store, registry, StationClock(), at) == []
-    assert registry.trap(1).rearm_after_test_fire is False
+    assert client.post("/api/traps/1/arm").status_code == 200
+    assert client.post("/api/traps/1/test-fire").status_code == 200
 
 
 def test_a_trap_is_called_by_the_cicgs_number_and_keeps_its_code(tmp_path: Path) -> None:
@@ -850,3 +941,125 @@ def test_the_interest_limit_names_the_trap_by_its_number(tmp_path: Path) -> None
     )
     assert response.status_code == 422
     assert "la Trampa 6" in response.json()["detail"]
+
+
+# ---- resuming on a schedule (2026-12-10) -----------------------------------------------
+
+
+def _local_hhmm(at: datetime) -> str:
+    return at.astimezone().strftime("%H:%M")
+
+
+def _schedule(client: TestClient, pause: str, resume: str | None) -> dict[str, object]:
+    response = client.put(
+        "/api/settings/auto-pause",
+        json={"enabled": True, "local_time": pause, "resume_local_time": resume},
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, object] = response.json()
+    return body
+
+
+def _at_utc_minute(day: datetime, minute: int) -> datetime:
+    return day.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=minute)
+
+
+def test_paused_traps_resume_once_per_day_at_the_resume_hour(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    registry = _registry(client)
+    clock = client.app.state.clock  # type: ignore[attr-defined]
+    _schedule(client, "19:00", "05:00")
+    resume = app_module.wanted_resume_at_utc_min(store)
+    pause = app_module.wanted_pause_at_utc_min(store)
+    assert resume is not None and pause is not None
+    _capturing(registry, 1, False, pause_at=pause)
+    _capturing(registry, 2, True, pause_at=pause)
+    registry.heartbeat(3, TrapState.ARMED, at=datetime.now(UTC), capture=None)  # rc11
+    day = datetime(2026, 12, 11, tzinfo=UTC)
+    store.set_auto_resume_done("")
+    at = _at_utc_minute(day, resume) + timedelta(minutes=1)
+
+    assert resume_on_schedule(store, registry, clock, at) == [1]
+    command = registry.trap(1).capture_command
+    assert command is not None and command.capture is True
+    assert command.expires_at == _at_utc_minute(day, resume) + timedelta(
+        minutes=(pause - resume) % 1440
+    )
+    latest = store.latest(1, app_module.OPERATOR_SET_CAPTURE)
+    assert latest is not None and latest.fields["schedule"] is True
+    entries = client.get("/api/log", params={"kind": "commands", "node_id": 1}).json()
+    assert any("Reanudar por horario" in str(entry) for entry in entries["events"])
+
+    # Once: paused by hand later that day, it stays paused.
+    registry.trap(1).capture_command = None
+    _capturing(registry, 1, False, pause_at=pause)
+    assert resume_on_schedule(store, registry, clock, at + timedelta(hours=3)) == []
+    # The next day, again.
+    assert resume_on_schedule(store, registry, clock, at + timedelta(days=1)) == [1]
+
+
+def test_nothing_resumes_between_the_pause_and_the_resume_hour(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    registry = _registry(client)
+    _schedule(client, "19:00", "05:00")
+    resume = app_module.wanted_resume_at_utc_min(store)
+    assert resume is not None
+    _capturing(registry, 1, False)
+    store.set_auto_resume_done("")
+    night = _at_utc_minute(datetime(2026, 12, 11, tzinfo=UTC), resume) - timedelta(minutes=30)
+    clock = client.app.state.clock  # type: ignore[attr-defined]
+    assert resume_on_schedule(store, registry, clock, night) == []
+    assert store.auto_resume_done() is None
+
+
+def test_a_station_opened_after_the_resume_hour_catches_up(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    registry = _registry(client)
+    _schedule(client, "19:00", "05:00")
+    resume = app_module.wanted_resume_at_utc_min(store)
+    assert resume is not None
+    _capturing(registry, 1, False)
+    yesterday = _at_utc_minute(datetime(2026, 12, 10, tzinfo=UTC), resume)
+    store.set_auto_resume_done(yesterday.isoformat())
+    later = yesterday + timedelta(days=1, hours=2)
+    clock = client.app.state.clock  # type: ignore[attr-defined]
+    assert resume_on_schedule(store, registry, clock, later) == [1]
+
+
+def test_saving_the_schedule_mid_day_resumes_nothing_until_the_next_one(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    registry = _registry(client)
+    _capturing(registry, 1, False)
+    current = datetime.now(UTC)
+    _schedule(
+        client,
+        _local_hhmm(current + timedelta(hours=2)),
+        _local_hhmm(current - timedelta(hours=2)),
+    )
+    clock = client.app.state.clock  # type: ignore[attr-defined]
+    assert resume_on_schedule(store, registry, clock, datetime.now(UTC)) == []
+
+
+def test_the_resume_hour_is_set_kept_and_cleared(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    body = _schedule(client, "19:00", "05:00")
+    assert (body["local_time"], body["resume_local_time"]) == ("19:00", "05:00")
+    assert client.get("/api/overview").json()["auto_resume_local"] == "05:00"
+    # Left out, it stays.
+    client.put("/api/settings/auto-pause", json={"enabled": True, "local_time": "18:30"})
+    assert client.get("/api/settings/auto-pause").json()["resume_local_time"] == "05:00"
+    # The same hour as the pause, or not an hour: refused.
+    for resume in ("18:30", "5"):
+        response = client.put(
+            "/api/settings/auto-pause",
+            json={"enabled": True, "local_time": "18:30", "resume_local_time": resume},
+        )
+        assert response.status_code == 422
+    # Without the pause there is nothing to resume from.
+    client.put("/api/settings/auto-pause", json={"enabled": False})
+    view = client.get("/api/settings/auto-pause").json()
+    assert (view["resume_local_time"], view["resume_utc_min"]) == (None, None)
+    assert app_module.wanted_resume_at_utc_min(store) is None
+    # Cleared.
+    _schedule(client, "19:00", None)
+    assert client.get("/api/settings/auto-pause").json()["resume_local_time"] is None

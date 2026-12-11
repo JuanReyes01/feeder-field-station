@@ -107,6 +107,12 @@ class Command:
     ``targets_version`` only means something for ``SET_TARGETS``; ``ARM``
     and ``DISARM`` leave it ``None``. ``attempts``/``last_sent_at`` drive
     ``due_for_resend`` and are advanced only by ``sent()``.
+
+    ``parts_sent`` (2026-12-07) is how far the current round of a split
+    ``SET_TARGETS`` has got: a list of up to 32 parts goes out a couple of
+    parts per scheduler pass (``adapters/command_sender.py``), not in one
+    burst, and the round only counts as one ``sent()`` once its last part is
+    out. Always 0 for ``ARM``/``DISARM`` and between rounds.
     """
 
     kind: CommandKind
@@ -114,6 +120,7 @@ class Command:
     attempts: int = 0
     last_sent_at: datetime | None = None
     first_sent_at: datetime | None = None
+    parts_sent: int = 0
 
     def satisfied_by(self, heartbeat: ReportedState) -> bool:
         if self.kind is CommandKind.ARM:
@@ -128,7 +135,9 @@ class Command:
         capped backoff delay for its attempt count has elapsed since the
         last send.
         """
-        if self.last_sent_at is None:
+        if self.last_sent_at is None or self.parts_sent > 0:
+            # Never sent, or a split list's round is part-way out: the rest
+            # of it is due now, not after a backoff.
             return True
         index = min(self.attempts - 1, len(RESEND_BACKOFF_S) - 1)
         delay = RESEND_BACKOFF_S[index]
@@ -137,10 +146,19 @@ class Command:
         return now - self.last_sent_at >= timedelta(seconds=delay)
 
     def sent(self, at: datetime) -> Command:
-        """A new value recording that this command was just (re)sent."""
+        """A new value recording that this command was just (re)sent -- for
+        a split ``SET_TARGETS``, that the last part of the round went out."""
         return replace(
             self,
             attempts=self.attempts + 1,
             last_sent_at=at,
             first_sent_at=self.first_sent_at or at,
+            parts_sent=0,
         )
+
+    def parts_out(self, parts_sent: int) -> Command:
+        """A new value recording that the first ``parts_sent`` parts of this
+        round of a split ``SET_TARGETS`` have been written, with more to go.
+        The backoff is not advanced: that is :meth:`sent`, once the round is
+        whole."""
+        return replace(self, parts_sent=parts_sent)
