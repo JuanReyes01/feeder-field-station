@@ -1,8 +1,15 @@
 # feeder-field-station
 
-The field station of the CICG feeder project. Runs on a Raspberry Pi at the study site, permanently
-powered, and is the only always-on part of the network. It is the gateway to the feeder nodes, the
-local UI for arming traps and editing target tags, and the place alerts come from.
+The field station of the CICG feeder project: the app "Estación CICG". It runs on a PC at the study
+site, installed from the Linux or Windows installer on this repository's Releases page (see "The
+executable" below), and is the only always-on part of the network. It is the gateway to the feeder
+nodes, the local UI for configuring traps and their lists of interest, and the place alerts come
+from. As of 2026-12-12 it runs the five traps delivered to CICG on 2026-12-11.
+
+A Raspberry Pi was the original plan, and parts of this repository still describe it:
+`docs/deploy.md` (the systemd runbook, never run on a real Pi) and the Pi notes in
+`docs/requirements.md`. They are kept for the day the station moves to one; the delivered station
+does not use them.
 
 **Status: shipped and running.** The station serves the SQLite event store, the serial gateway to the
 nodes, the command sender, clock trust, the operator UI at `/`, CSV + snapshot export and the
@@ -46,7 +53,7 @@ layout and reopen a ruling that exists because the radio has no message for a si
 
 - **Language and stack.** Python 3.13, FastAPI, SQLite (`pyproject.toml`). Python keeps it close to
   the analysis app and the people who maintain it.
-- **The link to the nodes.** The Pi uses no radio of its own. A gateway ESP32 sits on a USB serial
+- **The link to the nodes.** The station uses no radio of its own. A gateway ESP32 sits on a USB serial
   cable at 115200 baud — `--transport serial`, which is the only choice the flag has — and the trap
   reaches that gateway over ESP-NOW. `config.py`'s `SERIAL_*` block carries the airtime arithmetic,
   and `cli.py`'s `--transport` help carries the reason the Wi-Fi/TCP uplink was removed: associating

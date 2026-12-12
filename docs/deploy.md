@@ -1,5 +1,9 @@
 # Deploy runbook — the field station as a systemd service
 
+**Note, 2026-12-12:** not used by the delivered station. CICG runs the station on a PC from the Linux
+or Windows installer (README, "The executable"). This runbook is kept for a future Raspberry Pi
+deployment and has still not been run on a real Pi.
+
 Status: draft, 2026-09-23. Companion to `deploy/feeder-station.service`, `openspec/changes/
 field-station-p4/specs/station-deployment/spec.md`, and `design.md` section 7. Written for whoever
 images and installs the deployed Raspberry Pi — nothing here is exercised by `pytest`, and this file
