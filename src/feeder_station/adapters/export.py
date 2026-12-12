@@ -10,8 +10,8 @@ wants.** The radio only ever carries the collapsed events
 its own state — never an individual reader pass, because
 ``docs/protocol/messages.md`` has no message for one.
 :func:`export_events_csv` therefore filters to those types; it does not,
-and structurally cannot, synthesise the per-reading raw-ingest file
-``feeder-analysis`` wants. The node's own SD card stays the scientific
+and structurally cannot, synthesise the per-reading raw-ingest file the
+analysis pipeline reads. The node's own SD card stays the scientific
 record, collected by hand — this export is the station's own record,
 labelled as such.
 

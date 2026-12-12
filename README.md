@@ -34,16 +34,15 @@ with it.
 
 Two boundaries are worth repeating here because breaking them is easy and expensive: the station
 **never decides when a trap fires**, and it **is not the scientific record**. The raw per-reading CSV
-layout [feeder-analysis](https://github.com/JuanReyes01/feeder-analysis) ingests, and its parity gate,
-are a contract between the *node* and the analysis app (design.md §3.7, R8): the node writes it to its
+layout is a contract between the *node* and the analysis pipeline (design.md §3.7, R8): the node writes it to its
 own SD card and it is collected by hand. The station exports only what it witnessed — visits, captures,
 trap-state changes — as CSV in its own labelled format, alongside a consistent-snapshot copy of the
 whole database (S6, re-scoped 2026-09-23 by design decision D1; `docs/requirements.md` S6,
 `adapters/export.py`). It must never try to synthesise the raw-ingest file, because the radio carries
 only collapsed events and never an individual reader pass.
 
-This used to read that the station "never invents a data format" and writes the layout
-`feeder-analysis` already ingests. It was wrong for this repo even before D1: it took a node-level
+This used to read that the station "never invents a data format" and writes the layout the
+analysis pipeline already ingests. It was wrong for this repo even before D1: it took a node-level
 sentence out of design.md §3.7 and pinned it on the station, which is not in the parity loop at all.
 Left standing it is actionable in both directions — feed `station-export-*/events.csv` to the parity
 gate and file a bug when it will not load, or "fix" `adapters/export.py` back to the per-reading

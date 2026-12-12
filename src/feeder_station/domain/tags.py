@@ -7,8 +7,7 @@ and the last 5 are each written in decimal and joined by ``_``, so
 ``0384199C87EC06`` is ``900_110000335878``. The second part always has 12
 digits, as the CICG's individuals database and a BioMark reader write it:
 ``038504E3B6461B`` is ``901_021000242715``, never ``901_21000242715``.
-Same formula as ``feeder-rfid-legacy``'s ``create_biomark_column`` and
-``feeder-analysis``.
+Same formula as ``feeder-rfid-legacy``'s ``hex_to_biomark``.
 """
 
 from __future__ import annotations

@@ -37,7 +37,7 @@ sección se llama con el número de versión, sin la "v" y sin "-rc".
   cupo de la trampa en ellos.
 - Filtros nuevos: sexo, edad, proyecto, localidad y rango de fechas de captura;
   se puede marcar escribiendo el código CICG.
-- Visitas agrupadas como en feeder-analysis (3 s sin leer cierran la visita)
+- Visitas agrupadas como en el análisis de las estaciones (3 s sin leer cierran la visita)
   y exportación de lecturas y visitas a CSV.
 - Las trampas aparecen solas al prenderse, con el nombre que sale de su MAC.
 - Cada trampa lleva el número que le pone el CICG ("Trampa 3"), en

@@ -173,7 +173,7 @@ transaction as the insert, so it costs no extra fsync; boot recomputes it from t
 **DD12 — no DuckDB on the station.** The proposal left this to design. The export is one ordered
 scan of one table into CSV: stdlib `sqlite3` does it in about twenty lines with no new dependency,
 on an ARM Pi that may have to be set up without internet. DuckDB's value is *analytical* queries,
-which happen in `feeder-analysis`, off-site, on a laptop, against the copied file — exactly where
+which happen in the off-site analysis, on a laptop, against the copied file — exactly where
 D2's read-only `ATTACH` belongs. *Rejected:* shipping DuckDB as a station runtime dependency, which
 adds tens of megabytes and an install step to the least serviceable machine in the project for a
 query the station never runs.

@@ -1,8 +1,9 @@
 """Readings grouped into visits, for what the operator sees.
 
 The node sends individual readings; a visit is an interpretation of them. The
-default gap is the one ``feeder-analysis`` uses for hummingbirds, so the station
-and the analysis count the same thing. Nothing is stored: visits are computed
+default gap is the one ``feeder-rfid-legacy``'s analysis notebook uses for
+hummingbirds (``FEEDING_GAP_SECONDS = 3``), so the station and the analysis
+count the same thing. Nothing is stored: visits are computed
 from the readings every time, and can never fall behind them.
 """
 

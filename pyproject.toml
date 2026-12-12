@@ -30,7 +30,7 @@ requires = ["hatchling>=1.32,<2"]
 build-backend = "hatchling.build"
 
 # Single-sourced version: `__version__` in src/feeder_station/__init__.py is the
-# only place it is written, as in feeder-analysis.
+# only place it is written.
 [tool.hatch.version]
 path = "src/feeder_station/__init__.py"
 

@@ -21,8 +21,8 @@ context: |
     the same byte vectors so they cannot drift apart.
   Hardware target: Raspberry Pi with mains power, a battery-backed DS3231 RTC, and
     intermittent internet. Developed on a Fedora laptop.
-  Sibling repos: feeder-node-firmware (ESP-IDF, the traps), feeder-analysis (the
-    desktop analysis app that ingests the raw CSV format), feeder-rfid-legacy (archive).
+  Sibling repos: feeder-node-firmware (ESP-IDF, the traps), feeder-rfid-legacy (the
+    pipeline and notebooks that analyse the legacy stations' SD files).
   Engram project key: cicg.
 
 rules:
